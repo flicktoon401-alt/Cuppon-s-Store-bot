@@ -1,0 +1,382 @@
+"""Tiny async Supabase (PostgREST) client."""
+import json
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import httpx
+
+
+class DBError(Exception):
+    pass
+
+
+def _dec(v):
+    return v if isinstance(v, Decimal) else Decimal(str(v))
+
+
+class DB:
+    def __init__(self, url: str, key: str):
+        self.base = url.rstrip("/") + "/rest/v1"
+        self.http = httpx.AsyncClient(
+            timeout=20.0,
+            headers={
+                "apikey": key,
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+        )
+
+    async def close(self):
+        await self.http.aclose()
+
+    async def _req(self, method, path, *, params=None, body=None, prefer=None):
+        headers = {"Prefer": prefer} if prefer else {}
+        content = json.dumps(body, default=str) if body is not None else None
+        r = await self.http.request(method, self.base + path, params=params, content=content, headers=headers)
+        if r.status_code >= 400:
+            raise DBError(f"{r.status_code} {r.text}")
+        return json.loads(r.text, parse_float=Decimal) if r.text else None
+
+    # ---------- users ----------
+    async def upsert_user(self, tg_id, username, first_name):
+        rows = await self._req(
+            "POST",
+            "/users",
+            params={"on_conflict": "tg_id"},
+            body={
+                "tg_id": tg_id,
+                "username": username,
+                "first_name": first_name,
+                "last_seen": datetime.now(timezone.utc).isoformat(),
+            },
+            prefer="resolution=merge-duplicates,return=representation",
+        )
+        return rows[0]
+
+    async def get_user(self, tg_id):
+        rows = await self._req("GET", "/users", params={"tg_id": f"eq.{tg_id}"})
+        return rows[0] if rows else None
+
+    async def update_user(self, tg_id, patch: dict):
+        await self._req("PATCH", "/users", params={"tg_id": f"eq.{tg_id}"}, body=patch)
+
+    async def adjust_balance(self, tg_id, amount: Decimal, spent: Decimal = Decimal(0)) -> Decimal:
+        try:
+            res = await self._req(
+                "POST",
+                "/rpc/adjust_balance",
+                body={"p_tg_id": tg_id, "p_amount": amount, "p_spent": spent},
+            )
+        except DBError as e:
+            if "insufficient_balance" in str(e):
+                raise DBError("insufficient_balance") from e
+            raise
+        return _dec(res)
+
+    async def recent_users(self, limit, offset):
+        return await self._req("GET", "/users", params={
+            "select": "tg_id,username,first_name,balance,total_spent,is_banned,created_at",
+            "order": "created_at.desc", "limit": limit, "offset": offset})
+
+    async def find_user(self, q: str):
+        q = q.strip().lstrip("@")
+        if q.isdigit():
+            return await self.get_user(int(q))
+        rows = await self._req("GET", "/users", params={"username": f"ilike.{q}", "limit": 1})
+        return rows[0] if rows else None
+
+    async def orders_by_status(self, status, limit=15):
+        return await self._req("GET", "/orders", params={
+            "status": f"eq.{status}", "order": "created_at.desc", "limit": limit,
+            "select": "order_id,tg_id,product_name,quantity,held,created_at,error"})
+
+    async def all_user_ids(self, alerts_only: bool = False):
+        """Every non-banned user. alerts_only=True also skips users who pressed 'Stop Alerts' (needs the v27 column;
+        if the migration has not been run yet it silently falls back to everyone)."""
+        ids, offset = [], 0
+        while True:
+            params = {"select": "tg_id", "is_banned": "eq.false", "tg_id": "gt.0", "limit": 1000, "offset": offset, "order": "tg_id"}
+            if alerts_only:
+                params["alerts_off"] = "eq.false"
+            try:
+                rows = await self._req("GET", "/users", params=params)
+            except DBError:
+                if not alerts_only:
+                    raise
+                alerts_only = False
+                params.pop("alerts_off", None)
+                rows = await self._req("GET", "/users", params=params)
+            ids += [r["tg_id"] for r in rows]
+            if len(rows) < 1000:
+                return ids
+            offset += 1000
+
+    # ---------- v30: fast bulk lookups for one-click sends ----------
+    async def users_basic(self, alerts_only: bool = False) -> list:
+        """[{tg_id, first_name}] for every non-banned user (one query per 1000 users)."""
+        out, offset = [], 0
+        while True:
+            params = {"select": "tg_id,first_name", "is_banned": "eq.false", "tg_id": "gt.0", "limit": 1000, "offset": offset, "order": "tg_id"}
+            if alerts_only:
+                params["alerts_off"] = "eq.false"
+            try:
+                rows = await self._req("GET", "/users", params=params)
+            except DBError:
+                if not alerts_only:
+                    raise
+                alerts_only = False
+                continue
+            out += rows
+            if len(rows) < 1000:
+                return out
+            offset += 1000
+
+    async def credited_user_ids(self) -> set:
+        """tg_ids that have at least one credited deposit."""
+        ids, offset = set(), 0
+        while True:
+            rows = await self._req("GET", "/deposits", params={"select": "tg_id", "credited": "eq.true", "limit": 1000, "offset": offset, "order": "payment_ref"})
+            ids |= {r["tg_id"] for r in rows}
+            if len(rows) < 1000:
+                return ids
+            offset += 1000
+
+    # ---------- v27: alert opt-out + join-group reminders ----------
+    async def set_alerts_off(self, tg_id, off: bool):
+        await self._req("PATCH", "/users", params={"tg_id": f"eq.{tg_id}"}, body={"alerts_off": bool(off)})
+
+    async def join_pending(self, limit=100, since: str | None = None, new: bool = True):
+        """Users never asked about the community group yet (oldest first). new=True: created at/after `since`, else before."""
+        params = {"select": "tg_id,first_name,username,created_at", "is_banned": "eq.false", "tg_id": "gt.0", "join_nudged_at": "is.null",
+                  "order": "created_at.asc", "limit": limit}
+        if since:
+            params["created_at"] = f"{'gte' if new else 'lt'}.{since}"
+        return await self._req("GET", "/users", params=params)
+
+    async def mark_join(self, tg_id):
+        await self._req("PATCH", "/users", params={"tg_id": f"eq.{tg_id}"}, body={"join_nudged_at": datetime.now(timezone.utc).isoformat()})
+
+    async def reset_join(self):
+        await self._req("PATCH", "/users", params={"join_nudged_at": "not.is.null"}, body={"join_nudged_at": None})
+
+    async def stats(self):
+        return await self._req("POST", "/rpc/bot_stats", body={})
+
+    # ---------- orders ----------
+    async def create_order(self, row: dict):
+        await self._req("POST", "/orders", body=row)
+
+    async def update_order(self, order_id, patch: dict):
+        await self._req("PATCH", "/orders", params={"order_id": f"eq.{order_id}"}, body=patch)
+
+    async def get_order(self, order_id):
+        rows = await self._req("GET", "/orders", params={"order_id": f"eq.{order_id}"})
+        return rows[0] if rows else None
+
+    async def list_orders(self, tg_id, limit, offset):
+        return await self._req(
+            "GET",
+            "/orders",
+            params={
+                "tg_id": f"eq.{tg_id}",
+                "select": "order_id,product_key,product_name,quantity,status,charged,held,created_at",
+                "order": "created_at.desc",
+                "limit": limit,
+                "offset": offset,
+            },
+        )
+
+    # ---------- referrals ----------
+    async def set_referrer(self, tg_id, referrer_id):
+        await self._req(
+            "PATCH", "/users",
+            params={"tg_id": f"eq.{tg_id}", "referred_by": "is.null"},
+            body={"referred_by": referrer_id},
+        )
+
+    async def add_referral(self, tg_id, amount: Decimal):
+        return _dec(await self._req("POST", "/rpc/add_referral", body={"p_tg_id": tg_id, "p_amount": amount}))
+
+    async def referral_count(self, tg_id) -> int:
+        rows = await self._req("GET", "/users", params={"referred_by": f"eq.{tg_id}", "select": "tg_id", "limit": 100000})
+        return len(rows)
+
+    # ---------- deposits ----------
+    async def create_deposit(self, row: dict):
+        await self._req("POST", "/deposits", body=row)
+
+    async def get_deposit(self, ref):
+        rows = await self._req("GET", "/deposits", params={"payment_ref": f"eq.{ref}"})
+        return rows[0] if rows else None
+
+    async def get_deposit_by_invoice(self, invoice_id):
+        rows = await self._req("GET", "/deposits", params={"invoice_id": f"eq.{invoice_id}"})
+        return rows[0] if rows else None
+
+    async def update_deposit(self, ref, patch: dict):
+        await self._req("PATCH", "/deposits", params={"payment_ref": f"eq.{ref}"}, body=patch)
+
+    async def claim_deposit(self, ref, extra: dict | None = None):
+        """Atomically flips credited false→true. Returns the row only for the ONE caller that wins."""
+        body = {"credited": True, "status": "finished", "credited_at": datetime.now(timezone.utc).isoformat()}
+        body.update(extra or {})
+        return await self._req(
+            "PATCH", "/deposits",
+            params={"payment_ref": f"eq.{ref}", "credited": "eq.false"},
+            body=body,
+            prefer="return=representation",
+        )
+
+    # ---------- UPI ----------
+    async def expire_upi(self):
+        await self._req(
+            "PATCH", "/deposits",
+            params={"method": "in.(upi,razorpay)", "status": "eq.waiting", "expires_at": f"lt.{datetime.now(timezone.utc).isoformat()}"},
+            body={"status": "expired"},
+        )
+
+    async def find_upi(self, inr: Decimal):
+        return await self._req("GET", "/deposits", params={"method": "eq.upi", "status": "eq.waiting", "inr_amount": f"eq.{inr}"})
+
+    async def pending_crypto(self, since_iso: str, limit: int = 200):
+        """CCPayment deposits that are not credited yet (for the scheduled reconciliation)."""
+        return await self._req("GET", "/deposits", params={
+            "method": "eq.crypto", "credited": "eq.false", "created_at": f"gt.{since_iso}",
+            "status": "in.(waiting,confirming,expired,cancelled,partially_paid)",
+            "select": "payment_ref", "order": "created_at.desc", "limit": limit})
+
+    # ---------- lookups ----------
+    async def get_deposit_by_utr(self, utr):
+        rows = await self._req("GET", "/deposits", params={"utr": f"eq.{utr}"})
+        return rows[0] if rows else None
+
+    async def has_credited_deposit(self, tg_id) -> bool:
+        rows = await self._req("GET", "/deposits", params={"tg_id": f"eq.{tg_id}", "credited": "eq.true", "select": "payment_ref", "limit": 1})
+        return bool(rows)
+
+    async def cancel_deposit(self, ref):
+        await self._req("PATCH", "/deposits", params={"payment_ref": f"eq.{ref}", "status": "eq.waiting"}, body={"status": "cancelled"})
+
+    # ---------- settings ----------
+    async def get_setting(self, key):
+        rows = await self._req("GET", "/settings", params={"key": f"eq.{key}"})
+        return rows[0]["value"] if rows else None
+
+    async def set_setting(self, key, value):
+        await self._req("POST", "/settings", params={"on_conflict": "key"}, body={"key": key, "value": str(value)}, prefer="resolution=merge-duplicates")
+
+    # ---------- markups ----------
+    async def get_markups(self) -> dict:
+        rows = await self._req("GET", "/product_markups")
+        return {r["product_key"]: _dec(r["markup_percent"]) for r in rows}
+
+    async def set_markup(self, key, pct: Decimal):
+        await self._req(
+            "POST", "/product_markups", params={"on_conflict": "product_key"},
+            body={"product_key": key, "markup_percent": pct},
+            prefer="resolution=merge-duplicates",
+        )
+
+    async def del_markup(self, key):
+        await self._req("DELETE", "/product_markups", params={"product_key": f"eq.{key}"})
+
+    # ---------- v13: admin / web panel ----------
+    async def all_settings(self) -> dict:
+        rows = await self._req("GET", "/settings")
+        return {r["key"]: r["value"] for r in rows}
+
+    async def audit(self, actor: str, action: str, target: str = "", detail: str = ""):
+        try:
+            await self._req("POST", "/audit_log", body={"actor": actor, "action": action, "target": str(target), "detail": str(detail)[:500]})
+        except Exception:  # an audit failure must never block the real action
+            pass
+
+    async def list_audit(self, limit=50, offset=0):
+        return await self._req("GET", "/audit_log", params={"order": "at.desc", "limit": limit, "offset": offset})
+
+    async def list_audit_for(self, target, limit=10):
+        return await self._req("GET", "/audit_log", params={"target": f"eq.{target}", "action": "in.(balance_add,balance_deduct)", "order": "at.desc", "limit": limit})
+
+    async def search_users(self, q: str = "", limit=25, offset=0, banned: bool | None = None, order="created_at.desc"):
+        params = {"select": "tg_id,username,first_name,balance,total_spent,is_banned,created_at,last_seen,referred_by",
+                  "order": order, "limit": limit, "offset": offset}
+        q = (q or "").strip().lstrip("@")
+        if q.isdigit():
+            params["tg_id"] = f"eq.{q}"
+        elif q:
+            safe = q.replace("*", "").replace(",", " ").replace("(", "").replace(")", "")
+            params["or"] = f"(username.ilike.*{safe}*,first_name.ilike.*{safe}*)"
+        if banned is not None:
+            params["is_banned"] = f"eq.{'true' if banned else 'false'}"
+        return await self._req("GET", "/users", params=params)
+
+    async def list_orders_admin(self, status: str = "", q: str = "", limit=25, offset=0):
+        params = {"select": "order_id,tg_id,product_name,quantity,status,charged,held,cost_usdt,created_at,completed_at,error",
+                  "order": "created_at.desc", "limit": limit, "offset": offset}
+        if status:
+            params["status"] = f"eq.{status}"
+        q = (q or "").strip()
+        if q.isdigit():
+            params["tg_id"] = f"eq.{q}"
+        elif q:
+            params["order_id"] = f"eq.{q}"
+        return await self._req("GET", "/orders", params=params)
+
+    async def list_deposits(self, limit=25, offset=0, status: str = ""):
+        params = {"select": "payment_ref,tg_id,amount,inr_amount,method,status,credited,created_at,credited_at,utr",
+                  "order": "created_at.desc", "limit": limit, "offset": offset}
+        if status:
+            params["status"] = f"eq.{status}"
+        return await self._req("GET", "/deposits", params=params)
+
+    async def series(self, days: int = 14):
+        """Per-day revenue/profit/orders/new users for the dashboard chart (computed in Python)."""
+        from datetime import timedelta
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        orders = await self._req("GET", "/orders", params={"select": "created_at,charged,cost_usdt", "status": "eq.completed",
+                                                           "created_at": f"gte.{since}", "limit": 5000})
+        users = await self._req("GET", "/users", params={"select": "created_at", "created_at": f"gte.{since}", "limit": 5000})
+        out = {}
+        for i in range(days + 1):
+            day = (datetime.now(timezone.utc) - timedelta(days=days - i)).strftime("%Y-%m-%d")
+            out[day] = {"day": day, "revenue": Decimal(0), "profit": Decimal(0), "orders": 0, "users": 0}
+        for o in orders:
+            k = str(o["created_at"])[:10]
+            if k in out:
+                ch = _dec(o["charged"] or 0)
+                out[k]["revenue"] += ch
+                out[k]["profit"] += ch - _dec(o["cost_usdt"] or 0)
+                out[k]["orders"] += 1
+        for u in users:
+            k = str(u["created_at"])[:10]
+            if k in out:
+                out[k]["users"] += 1
+        return list(out.values())
+
+    async def top_products(self, limit=8):
+        rows = await self._req("GET", "/orders", params={"select": "product_name,quantity,charged", "status": "eq.completed",
+                                                         "order": "created_at.desc", "limit": 2000})
+        agg = {}
+        for r in rows:
+            a = agg.setdefault(r["product_name"] or "?", {"name": r["product_name"] or "?", "qty": 0, "revenue": Decimal(0)})
+            a["qty"] += int(r["quantity"] or 0)
+            a["revenue"] += _dec(r["charged"] or 0)
+        return sorted(agg.values(), key=lambda x: x["revenue"], reverse=True)[:limit]
+
+    # ---------- v13: promo codes ----------
+    async def create_promo(self, code: str, amount_usd: Decimal, max_uses: int, expires_at=None):
+        await self._req("POST", "/promo_codes", body={"code": code.strip().upper(), "amount_usd": amount_usd, "max_uses": max_uses,
+                                                      "expires_at": expires_at})
+
+    async def list_promos(self, limit=50):
+        return await self._req("GET", "/promo_codes", params={"order": "created_at.desc", "limit": limit})
+
+    async def set_promo_active(self, code: str, active: bool):
+        await self._req("PATCH", "/promo_codes", params={"code": f"eq.{code}"}, body={"active": active})
+
+    async def delete_promo(self, code: str):
+        await self._req("DELETE", "/promo_codes", params={"code": f"eq.{code}"})
+
+    async def redeem_promo(self, code: str, tg_id: int) -> dict:
+        res = await self._req("POST", "/rpc/redeem_promo", body={"p_code": code, "p_tg_id": tg_id})
+        return {"amount": _dec(res["amount"]), "balance": _dec(res["balance"])}
