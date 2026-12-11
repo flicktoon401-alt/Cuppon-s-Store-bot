@@ -14,6 +14,26 @@ def _dec(v):
     return v if isinstance(v, Decimal) else Decimal(str(v))
 
 
+SEGMENT_LABELS = {
+    "all": "All users",
+    "balance": "Wallet balance > 0",
+    "never_deposited": "Never deposited",
+    "buyers": "Buyers (spent > 0)",
+    "no_orders": "No orders yet",
+    "inactive7": "Inactive 7+ days",
+    "inactive30": "Inactive 30+ days",
+}
+
+
+def _parse_dt(v):
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+
 class DB:
     def __init__(self, url: str, key: str):
         self.base = url.rstrip("/") + "/rest/v1"
@@ -90,9 +110,128 @@ class DB:
             "status": f"eq.{status}", "order": "created_at.desc", "limit": limit,
             "select": "order_id,tg_id,product_name,quantity,held,created_at,error"})
 
-    async def all_user_ids(self, alerts_only: bool = False):
-        """Every non-banned user. alerts_only=True also skips users who pressed 'Stop Alerts' (needs the v27 column;
-        if the migration has not been run yet it silently falls back to everyone)."""
+    async def _fetch_all(self, path, params, order):
+        out, offset = [], 0
+        while True:
+            rows = await self._req("GET", path, params={**params, "limit": 1000, "offset": offset, "order": order})
+            out += rows
+            if len(rows) < 1000:
+                return out
+            offset += 1000
+
+    def _segment_filter(self, users, segment, credited_ids):
+        now = datetime.now(timezone.utc)
+        out = []
+        for u in users:
+            uid = u["tg_id"]
+            if segment == "all":
+                ok = True
+            elif segment == "balance":
+                ok = _dec(u.get("balance") or 0) > 0
+            elif segment == "never_deposited":
+                ok = uid not in credited_ids
+            elif segment == "buyers":
+                ok = _dec(u.get("total_spent") or 0) > 0
+            elif segment == "no_orders":
+                ok = _dec(u.get("total_spent") or 0) <= 0
+            elif segment in ("inactive7", "inactive30"):
+                days = 7 if segment == "inactive7" else 30
+                seen = _parse_dt(u.get("last_seen"))
+                ok = seen is not None and seen < now - timedelta(days=days)
+            else:
+                ok = False
+            if ok:
+                out.append(uid)
+        return out
+
+    async def segment_user_ids(self, segment: str = "all"):
+        """Non-banned Telegram users in one broadcast segment (see SEGMENT_LABELS)."""
+        if segment not in SEGMENT_LABELS:
+            segment = "all"
+        users = await self._fetch_all(
+            "/users",
+            {"select": "tg_id,balance,total_spent,last_seen", "is_banned": "eq.false", "tg_id": "gt.0"},
+            "tg_id",
+        )
+        credited = await self.credited_user_ids() if segment == "never_deposited" else set()
+        return self._segment_filter(users, segment, credited)
+
+    async def segment_counts(self) -> dict:
+        users = await self._fetch_all(
+            "/users",
+            {"select": "tg_id,balance,total_spent,last_seen", "is_banned": "eq.false", "tg_id": "gt.0"},
+            "tg_id",
+        )
+        credited = await self.credited_user_ids()
+        return {s: len(self._segment_filter(users, s, credited)) for s in SEGMENT_LABELS}
+
+    # ---------- v53: source tracking, pending purchase, funnel events ----------
+    async def set_source(self, tg_id, source: str):
+        """First-touch attribution: only set when the user has no source yet."""
+        await self._req(
+            "PATCH", "/users",
+            params={"tg_id": f"eq.{tg_id}", "source": "is.null"},
+            body={"source": source, "source_at": datetime.now(timezone.utc).isoformat()},
+        )
+
+    async def set_pending(self, tg_id, product_key: str, qty: int):
+        await self._req(
+            "PATCH", "/users", params={"tg_id": f"eq.{tg_id}"},
+            body={"pending_product_key": product_key, "pending_qty": int(qty),
+                  "pending_at": datetime.now(timezone.utc).isoformat()},
+        )
+
+    async def clear_pending(self, tg_id):
+        await self._req(
+            "PATCH", "/users", params={"tg_id": f"eq.{tg_id}"},
+            body={"pending_product_key": None, "pending_qty": None, "pending_at": None},
+        )
+
+    async def log_event(self, tg_id, event: str, source=None, product_key=None, amount=None, meta=None):
+        try:
+            await self._req("POST", "/funnel_events", body={
+                "tg_id": tg_id, "event": event, "source": source,
+                "product_key": product_key, "amount": amount, "meta": meta,
+            })
+        except Exception:
+            pass  # analytics must never break the shop (also covers pre-v53 schema)
+
+    async def source_stats(self) -> list:
+        """Per-source users / depositors / buyers / revenue, best revenue first."""
+        users = await self._fetch_all("/users", {"select": "tg_id,source", "tg_id": "gt.0"}, "tg_id")
+        deposits = await self._fetch_all(
+            "/deposits", {"select": "tg_id,amount", "credited": "eq.true"}, "payment_ref")
+        orders = await self._fetch_all(
+            "/orders", {"select": "tg_id,charged", "status": "eq.completed"}, "order_id")
+        by_user = {u["tg_id"]: (u.get("source") or "(direct)") for u in users}
+        agg = {}
+        def row(src):
+            return agg.setdefault(src, {"source": src, "users": 0, "depositors": set(),
+                                        "deposits": Decimal(0), "buyers": set(), "orders": 0,
+                                        "revenue": Decimal(0)})
+        for u in users:
+            row(by_user[u["tg_id"]])["users"] += 1
+        for d in deposits:
+            r = row(by_user.get(d["tg_id"], "(direct)"))
+            r["depositors"].add(d["tg_id"])
+            r["deposits"] += _dec(d.get("amount") or 0)
+        for o in orders:
+            r = row(by_user.get(o["tg_id"], "(direct)"))
+            r["buyers"].add(o["tg_id"])
+            r["orders"] += 1
+            r["revenue"] += _dec(o.get("charged") or 0)
+        out = [{**r, "depositors": len(r["depositors"]), "buyers": len(r["buyers"])} for r in agg.values()]
+        return sorted(out, key=lambda r: (r["revenue"], r["users"]), reverse=True)
+
+    async def all_user_ids(self, alerts_only: bool = False, segment: str = "all"):
+        """Every non-banned user, optionally one broadcast segment. alerts_only=True also skips users who pressed
+        'Stop Alerts' (needs the v27 column; if the migration has not been run yet it silently falls back)."""
+        if segment and segment != "all":
+            ids = await self.segment_user_ids(segment)
+            if alerts_only:
+                allowed = {u["tg_id"] for u in await self.users_basic(alerts_only=True)}
+                ids = [i for i in ids if i in allowed]
+            return ids
         ids, offset = [], 0
         while True:
             params = {"select": "tg_id", "is_banned": "eq.false", "tg_id": "gt.0", "limit": 1000, "offset": offset, "order": "tg_id"}

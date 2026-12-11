@@ -40,7 +40,7 @@ import screens as S
 import theme as T
 import webadmin
 from cupponhub import APIError, APIUncertain, CupponAPI
-from db import DB, DBError
+from db import DB, DBError, SEGMENT_LABELS
 from fmt import inr_only, RATE, both, inr, money, rs, usdt
 from binancepay import BinancePay, BinancePayError
 from ccpay import CCPay, CCPayError
@@ -523,6 +523,50 @@ def spawn(coro):
     return t
 
 
+# ───────────────────────── v53: funnel tracking + pending purchase ─────────────────────────
+def track(uid, event, source=None, product_key=None, amount=None, meta=None):
+    spawn(db.log_event(uid, event, source=source, product_key=product_key, amount=amount, meta=meta))
+
+
+async def remember_pending(uid, p, qty):
+    """User tried to buy but balance was short: remember it so deposit can resume the purchase."""
+    with suppress(Exception):
+        await db.set_pending(uid, p["key"], qty)
+
+
+async def pending_info(user: dict, balance=None):
+    """{p, qty, total, short} for the remembered purchase, or None (missing / expired / unavailable)."""
+    key = (user or {}).get("pending_product_key")
+    if not key:
+        return None
+    at = (user or {}).get("pending_at")
+    if at:
+        try:
+            when = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) - when > timedelta(days=7):
+                return None
+        except Exception:
+            pass
+    qty = int((user or {}).get("pending_qty") or 1)
+    try:
+        p = (await get_products()).get(key)
+    except Exception:
+        return None
+    if not p or p["stock"] <= 0 or qty < 1 or qty > qty_limit(p):
+        return None
+    total = markup(p["price"] * qty, key)
+    bal = Decimal(str(balance if balance is not None else user.get("balance") or 0))
+    return {"p": p, "qty": qty, "total": total, "short": max(Decimal(0), total - bal)}
+
+
+def exact_topup_inr(short_usd: Decimal) -> Decimal:
+    """Smallest whole-rupee UPI top-up that covers the shortfall (within deposit limits)."""
+    amt = (short_usd * RATE["inr"]).quantize(Decimal("1"), rounding=ROUND_UP)
+    return max(C.MIN_DEPOSIT_INR, min(C.MAX_DEPOSIT_INR, amt))
+
+
 def _is_new(row: dict) -> bool:
     """Row was created just now. 120 s window + abs() so a slow DB / Render cold start / small clock skew does not hide new users."""
     try:
@@ -568,6 +612,14 @@ async def cmd_start(m: Message, command: CommandObject, dbuser: dict, state: FSM
             await db.set_alerts_off(m.from_user.id, True)
             return await m.answer(S.render("alerts_stopped", C.BOT_NAME, name=esc(m.from_user.first_name or "")),
                                   reply_markup=kb([sb("alerts_stopped", "on", "alerts_on_m", "success")], nav()))
+    src = arg[4:] if arg.startswith("src_") and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", arg[4:]) else None
+    if src:  # v53: t.me/<bot>?start=src_<groupcode> — first-touch traffic attribution
+        with suppress(Exception):
+            await db.set_source(m.from_user.id, src)
+        if not dbuser.get("source"):
+            dbuser["source"] = src
+    track(m.from_user.id, "start", source=src or dbuser.get("source"),
+          meta={"arg": arg[:40]} if arg else None)
     if arg.startswith("ref_") and arg[4:].isdigit():
         await try_referral(m.bot, dbuser, int(arg[4:]))
     if arg.startswith("p_") and re.fullmatch(r"[0-9a-f]{8}", arg[2:]):  # "Buy Now" button from the group feed -> open that product
@@ -877,6 +929,7 @@ async def cb_product(cb: CallbackQuery, state: FSMContext):
     if p["stock"] <= 0:
         return await cb.answer("Sold out right now.", show_alert=True)
     await cb.answer()
+    track(cb.from_user.id, "product_view", product_key=key)
     await render_product(cb, p, cb.from_user.id)
 
 
@@ -925,6 +978,8 @@ async def msg_custom_qty(m: Message, state: FSMContext, dbuser: dict):
         return await retry_prompt(m, state, _plain(S.render("qty_over", C.BOT_NAME, n=f"{p['stock']:,}")))
     if int(v) > p["max"]:
         return await retry_prompt(m, state, _plain(S.render("qty_max", C.BOT_NAME, n=p["max"])))
+    if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * int(v), key):
+        await remember_pending(m.from_user.id, p, int(v))
     if HOWTO.get(key):
         t, k = terms_view(p, int(v))
     else:
@@ -1019,6 +1074,8 @@ async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     if not p or qty < 1 or qty > qty_limit(p):
         await show(cb, S.render("stock_changed", C.BOT_NAME), kb([sb("stock_changed", "shop", "shop", "primary")], nav()), KEEP)
         return
+    if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * qty, key):
+        await remember_pending(cb.from_user.id, p, qty)
     if HOWTO.get(key):  # product has terms / how-to: show them first, "I Agree" goes on to the payment
         t, k = terms_view(p, qty)
         return await show(cb, t, k, KEEP)
@@ -1138,6 +1195,7 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
             await db.adjust_balance(uid, -held)
         except DBError as e:
             if "insufficient_balance" in str(e):
+                await remember_pending(uid, p, qty)
                 await show(cb, S.render("insufficient", C.BOT_NAME), kb([sb("insufficient", "add", "dep", "primary")], nav()), KEEP)
                 return
             log.exception("hold failed")
@@ -1222,6 +1280,9 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
                 except Exception:
                     log.exception("referral commission failed")
 
+        with suppress(Exception):
+            await db.clear_pending(uid)
+        track(uid, "order_completed", product_key=key, amount=charged, meta={"qty": qty, "order_id": order_id})
         summary = tidy(S.render("order_complete", C.BOT_NAME, brand=brand_tag(p), name=esc(nice(p["name"])), qty=qty, paid=both(charged),
                                 balance=(rs(new_bal, up=False) if new_bal is not None else "—"), order_id=order_id))
         await show(
@@ -1342,11 +1403,38 @@ def deposits_enabled() -> bool:
     return bool(ccpay and C.BASE_URL)
 
 
-@router.callback_query(F.data == "dep")
-async def cb_dep(cb: CallbackQuery, state: FSMContext):
+@router.callback_query(F.data == "resume_buy")
+async def cb_resume_buy(cb: CallbackQuery, dbuser: dict, state: FSMContext):
+    """v53: back to the remembered purchase after a deposit (price/stock re-checked here)."""
     await state.clear()
     await cb.answer()
+    fresh = await db.get_user(cb.from_user.id) or dbuser
+    info = await pending_info(fresh)
+    if not info:
+        with suppress(Exception):
+            await db.clear_pending(cb.from_user.id)
+        return await show(cb, S.render("unavailable", C.BOT_NAME), kb(nav("shop")))
+    if info["short"] > 0:
+        return await cb_dep(cb, state, fresh)
+    t, k = confirm_view(fresh, info["p"], info["qty"])
+    await show(cb, t, k, KEEP)
+
+
+@router.callback_query(F.data == "dep")
+async def cb_dep(cb: CallbackQuery, state: FSMContext, dbuser: dict):
+    await state.clear()
+    with suppress(Exception):
+        await cb.answer()
     rows = []  # order is fixed: 1) UPI  2) Binance Pay  3) Crypto via CCPayment (the first visible one is highlighted)
+    pending_txt = ""
+    info = await pending_info(dbuser)
+    if info and info["short"] <= 0:
+        rows.append([btn(f"Complete order · {esc(nice(info['p']['name']))[:28]}", "resume_buy", "success", icon="check")])
+    elif info and rzp_enabled():
+        exact = exact_topup_inr(info["short"])
+        pending_txt = (f"\n\n<blockquote>Pending order: <b>{esc(nice(info['p']['name']))}</b> × {info['qty']}\n"
+                       f"Total {both(info['total'])} · still needed <b>{both(info['short'])}</b></blockquote>")
+        rows.append([btn(f"UPI ₹{exact:,.0f} · complete this order", f"rza:{exact}", "success", icon="none")])
     if rzp_enabled():
         rows.append([sb("deposit_menu", "upi", "rz", "primary", icon="none")])
     if bp_enabled():
@@ -1358,7 +1446,7 @@ async def cb_dep(cb: CallbackQuery, state: FSMContext):
                    kb([ssupport("deposit_manual", "support", "primary")], nav("wallet")))
         return
     rows.append(nav("wallet"))
-    await show(cb, S.render("deposit_menu", C.BOT_NAME) + bonus.promo_text(cb.from_user.id), kb(*rows))
+    await show(cb, S.render("deposit_menu", C.BOT_NAME) + pending_txt + bonus.promo_text(cb.from_user.id), kb(*rows))
 
 
 @router.callback_query(F.data == "depc")
@@ -1425,6 +1513,7 @@ async def start_deposit(ev, uid: int, amount: Decimal, ref=None):
     try:
         url = await ccpay.create_invoice(amount, pref, f"{C.BOT_NAME} wallet top-up", exp_ts,
                                          return_url=bot_url, close_url=bot_url, notify_url=cc_notify_url())
+        track(uid, "deposit_started", amount=amount, meta={"method": "crypto", "ref": pref})
         await db.create_deposit({"payment_ref": pref, "tg_id": uid, "amount": amount, "status": "waiting", "method": "crypto",
                                  "invoice_id": "cc:inv", "invoice_url": url,
                                  "expires_at": datetime.fromtimestamp(exp_ts, timezone.utc).isoformat()})
@@ -1530,13 +1619,23 @@ async def credit_deposit(bot: Bot, ref: str, extra: dict | None = None):
     added = f"{money(d['amount'])} USDT (₹{inr(d['inr_amount'])})" if d.get("inr_amount") else both(d["amount"])
     if bon > 0:
         added += f"\n{E('gift')} Bonus  <b>+{both(bon)}</b>"
+    track(d["tg_id"], "deposit_credited", amount=Decimal(str(d["amount"])),
+          meta={"method": d.get("method"), "ref": ref})
     try:
-        await send_fx(
-            bot, d["tg_id"],
-            S.render("payment_received", C.BOT_NAME, added=added, balance=both(nb, up=False)),
-            FX_PARTY,
-            reply_markup=kb([sb("payment_received", "shop", "shop", "primary")], nav()),
-        )
+        fresh = await db.get_user(d["tg_id"]) or {}
+        info = await pending_info(fresh, balance=nb)
+        text = S.render("payment_received", C.BOT_NAME, added=added, balance=both(nb, up=False))
+        if info and info["short"] <= 0:
+            text += f"\n\nYour pending order is ready: <b>{esc(nice(info['p']['name']))}</b> × {info['qty']} · {both(info['total'])}"
+            mk = kb([btn("Complete order", "resume_buy", "success", icon="check")],
+                    [sb("payment_received", "shop", "shop", "primary")], nav())
+        elif info:
+            text += f"\n\nStill needed for <b>{esc(nice(info['p']['name']))}</b>: <b>{both(info['short'])}</b>"
+            mk = kb([btn("Add more funds", "dep", "success", icon="money")],
+                    [sb("payment_received", "shop", "shop", "primary")], nav())
+        else:
+            mk = kb([sb("payment_received", "shop", "shop", "primary")], nav())
+        await send_fx(bot, d["tg_id"], text, FX_PARTY, reply_markup=mk)
     except Exception:
         pass
     spawn(celebrate(bot, d["tg_id"], "money"))
@@ -1794,6 +1893,7 @@ async def msg_bp_amount(m: Message, state: FSMContext):
             [sb("binance_pay", "submit", f"bpo:{amt_s}", "success")],
             [sb("binance_pay", "back", "dep")])
     await _out(m, d.get("ref"), text, mk)
+    track(m.from_user.id, "deposit_started", amount=base, meta={"method": "binancepay"})
     spawn(offer.arm(m.from_user.id))
 
 
@@ -2275,12 +2375,23 @@ async def rzp_watch(bot: Bot, ref: str, chat_id: int, msg_id: int, until: float)
 
 
 @router.callback_query(F.data == "rz")
-async def cb_rz(cb: CallbackQuery, state: FSMContext):
+async def cb_rz(cb: CallbackQuery, state: FSMContext, dbuser: dict):
     await state.clear()
     await cb.answer()
     if not rzp_enabled():
         return
-    await ask(cb, state, RzState.waiting, S.render("custom_amount", C.BOT_NAME, min=f"{C.MIN_DEPOSIT_INR:,.0f}", max=f"{C.MAX_DEPOSIT_INR:,.0f}", rate=f"{RATE['inr'].normalize():f}"), "dep")
+    rows = []
+    info = await pending_info(dbuser)
+    if info and info["short"] > 0:
+        exact = exact_topup_inr(info["short"])
+        rows.append([btn(f"₹{exact:,.0f} · complete pending order", f"rza:{exact}", "success", icon="none")])
+    chips = [a for a in (50, 100, 200, 500) if C.MIN_DEPOSIT_INR <= a <= C.MAX_DEPOSIT_INR]
+    if chips:
+        rows.append([btn(f"₹{a}", f"rza:{a}", "primary", icon="none") for a in chips])
+    rows.append([btn("Custom amount", "rzc", icon="none")])
+    rows.append(nav("dep"))
+    await show(cb, f"{E('pay')} <b>Add funds · UPI</b>\n\nChoose an amount. Your wallet is credited automatically "
+                   f"after payment (1 USDT = ₹{RATE['inr'].normalize():f}).", kb(*rows))
 
 
 @router.callback_query(F.data == "rzc")
@@ -2315,6 +2426,7 @@ async def start_rzp(ev, uid: int, inr_amt: Decimal):
     ref = f"DP{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:10].upper()}"
     usd = (inr_amt / RATE["inr"]).quantize(SIX)
     expires = time.time() + C.RAZORPAY_EXPIRY_MIN * 60
+    track(uid, "deposit_started", amount=usd, meta={"method": "razorpay", "ref": ref, "inr": str(inr_amt)})
     await db.create_deposit(
         {
             "payment_ref": ref, "tg_id": uid, "method": "razorpay", "status": "creating",
@@ -2426,7 +2538,8 @@ ADMIN_HELP = (
     "/sethowto &lt;product_key&gt; &lt;text&gt; · /delhowto &lt;key&gt; · /howtos (how-to-use guide sent after purchase)\n"
     "/bonus (deposit bonus panel with buttons)\n/setrate &lt;inr_per_usd&gt; · /confirmupi &lt;ref&gt; &lt;utr&gt; · /ccdebug (CCPayment status) · /ccrescan (lost crypto deposit) · /bpdebug (Binance Pay history) · /forcejoin (channels: /fjadd /fjname /fjdel) · /bpmark &lt;order_id&gt; &lt;user_id&gt; &lt;amt&gt; (mark manually credited)\n"
     "/apiban &lt;id&gt; · /apiunban &lt;id&gt; · /apirevoke &lt;id&gt; · /apistats (reseller API)\n"
-    "/broadcast &lt;html text&gt;\n\n"
+    "/broadcast &lt;html text&gt; · /broadcast segment:&lt;key&gt; &lt;text&gt;\n"
+    "/sources (traffic source report: users, depositors, buyers, revenue)\n\n"
     "<b>Emoji</b> (slots: " + ", ".join(T.SLOTS) + ")\n"
     "/emojipack &lt;link&gt; [apply|replace] · /emojitheme · /emojiauto &lt;links…&gt;\n"
     "/emojiadd &lt;premium emoji…&gt; · /emojilist · /emojidel &lt;slot|emoji&gt;\n"
@@ -2721,13 +2834,34 @@ async def cb_adm_rev(cb: CallbackQuery):
     await show(cb, f"<b>Review queue</b>\n{len(rows_)} orders · tap to open the user", kb(*rows))
 
 
-# ── broadcast (with preview)
+# ── broadcast (segment picker + preview)
 @router.callback_query(F.data == "adm_bc")
 async def cb_adm_bc(cb: CallbackQuery, state: FSMContext):
     if not await _guard(cb):
         return
     await cb.answer()
-    await ask(cb, state, AdmState.bcast, "Broadcast\nMessage bhejo (formatting rahegi)", "adm")
+    try:
+        counts = await db.segment_counts()
+    except Exception:
+        counts = {}
+    rows = [[btn(f"{label} · {counts.get(key, '?')}", f"adm_bc_seg:{key}",
+                 "primary" if key == "all" else None, icon="none")]
+            for key, label in SEGMENT_LABELS.items()]
+    rows.append(nav("adm"))
+    await show(cb, "<b>Broadcast</b>\nKisko bhejna hai? Segment chuno.", kb(*rows))
+
+
+@router.callback_query(F.data.startswith("adm_bc_seg:"))
+async def cb_adm_bc_seg(cb: CallbackQuery, state: FSMContext):
+    if not await _guard(cb):
+        return
+    segment = cb.data.split(":", 1)[1]
+    if segment not in SEGMENT_LABELS:
+        segment = "all"
+    await cb.answer()
+    await ask(cb, state, AdmState.bcast,
+              f"Broadcast · <b>{SEGMENT_LABELS[segment]}</b>\nMessage bhejo (formatting rahegi)",
+              "adm", segment=segment)
 
 
 @router.message(AdmState.bcast)
@@ -2737,16 +2871,17 @@ async def msg_adm_bc(m: Message, state: FSMContext):
     txt = m.html_text or ""
     if not txt.strip():
         return await retry_prompt(m, state, "Text bhejo")
-    await state.update_data(text=txt)
-    ids = await db.all_user_ids()
-    await answer_in(m, state, f"<b>Preview</b>\n\n{txt}", kb(
+    segment = (await state.get_data()).get("segment") or "all"
+    await state.update_data(text=txt, segment=segment)
+    ids = await db.all_user_ids(segment=segment)
+    await answer_in(m, state, f"<b>Preview</b> · {SEGMENT_LABELS.get(segment, segment)}\n\n{txt}", kb(
         [btn(f"Send to {len(ids)} users", "adm_bc_go", "success")],
         [btn("Cancel", "adm", "danger")],
     ), clear=False)
 
 
-async def _run_broadcast(bot: Bot, admin_id: int, txt: str):
-    ids = await db.all_user_ids()
+async def _run_broadcast(bot: Bot, admin_id: int, txt: str, segment: str = "all"):
+    ids = await db.all_user_ids(segment=segment)
     ok = fail = 0
     for uid in ids:
         try:
@@ -2756,7 +2891,8 @@ async def _run_broadcast(bot: Bot, admin_id: int, txt: str):
             fail += 1
         await asyncio.sleep(0.05)
     with suppress(Exception):
-        await bot.send_message(admin_id, f"<b>Broadcast done</b>\nDelivered  <b>{ok}</b> · Failed  {fail}", reply_markup=kb(nav("adm")))
+        await bot.send_message(admin_id, f"<b>Broadcast done</b> · {SEGMENT_LABELS.get(segment, segment)}\nDelivered  <b>{ok}</b> · Failed  {fail}", reply_markup=kb(nav("adm")))
+    spawn(db.audit(f"bot:{admin_id}", "broadcast_done", segment, f"{ok} sent, {fail} failed"))
 
 
 @router.callback_query(F.data == "adm_bc_go")
@@ -2768,7 +2904,7 @@ async def cb_adm_bc_go(cb: CallbackQuery, state: FSMContext):
     if not data.get("text"):
         return await cb.answer("Nothing to send", show_alert=True)
     await cb.answer("Sending")
-    spawn(_run_broadcast(cb.bot, cb.from_user.id, data["text"]))
+    spawn(_run_broadcast(cb.bot, cb.from_user.id, data["text"], data.get("segment") or "all"))
     await show(cb, f"{E('success')} <b>Broadcast started</b>\nYou will receive a delivery report when it finishes.", kb(nav("adm")))
 
 
@@ -3094,16 +3230,38 @@ async def cmd_ban(m: Message, command: CommandObject):
     await m.answer("Banned." if ban else "Unbanned.")
 
 
+@router.message(Command("sources"))
+async def cmd_sources(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    try:
+        rows = await db.source_stats()
+    except Exception as e:
+        return await m.answer(f"Source stats unavailable (run the v53 block in schema.sql first): <code>{esc(str(e)[:200])}</code>")
+    if not rows:
+        return await m.answer("No users yet.")
+    lines = ["<b>Traffic sources</b>", "<i>Link format: t.me/&lt;bot&gt;?start=src_&lt;groupcode&gt;</i>", ""]
+    for r in rows[:25]:
+        conv = (100 * r["buyers"] / r["users"]) if r["users"] else 0
+        lines.append(f"<b>{esc(r['source'])}</b> · {r['users']} users · {r['depositors']} deposited · "
+                      f"{r['buyers']} buyers ({conv:.1f}%) · {r['orders']} orders · revenue {both(r['revenue'])}")
+    await m.answer("\n".join(lines))
+
+
 @router.message(Command("broadcast"))
 async def cmd_broadcast(m: Message, command: CommandObject):
     if not is_admin(m.from_user.id) or not command.args:
         return
-    ids = await db.all_user_ids()
-    await m.answer(f"Sending to {len(ids)} users…")
+    segment, text = "all", command.args
+    first, _, rest = command.args.partition(" ")
+    if first.startswith("segment:") and first[8:] in SEGMENT_LABELS and rest.strip():
+        segment, text = first[8:], rest.strip()
+    ids = await db.all_user_ids(segment=segment)
+    await m.answer(f"Sending to {len(ids)} users ({SEGMENT_LABELS[segment]})…")
     ok = fail = 0
     for uid in ids:
         try:
-            await m.bot.send_message(uid, command.args)
+            await m.bot.send_message(uid, text)
             ok += 1
         except Exception:
             fail += 1

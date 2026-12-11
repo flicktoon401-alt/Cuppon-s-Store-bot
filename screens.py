@@ -342,7 +342,7 @@ REG: dict[str, dict] = {
         "vars": {"percent": "referral % of profit", "invited": "friends invited", "earned": "total earned", "link": "invite link"},
         "text": (
             "{e_refer} <b>Refer &amp; Earn</b>\n"
-            "Earn <b>{percent}%</b> on every purchase made by friends you invite.\n\n"
+            "Earn <b>{percent}% of our profit</b> on every purchase made by friends you invite.\n\n"
             "<blockquote>Friends invited  <b>{invited}</b>\n"
             "Total earned  <b>{earned}</b></blockquote>\n\n"
             "Your invite link\n<code>{link}</code>"
@@ -441,7 +441,7 @@ REG: dict[str, dict] = {
     },
     "custom_amount": {
         "title": "UPI amount (prompt)", "group": "Wallet", "vars": {"min": "minimum ₹", "max": "maximum ₹", "rate": "₹ per 1 USDT"},
-        "text": "{e_money} <b>Add Funds</b>\n\nSend the INR amount from ₹{min} to ₹{max}. It will be converted at 1 USDT = ₹{rate}.\n\nExample: <code>500</code>\nSend /cancel to stop.", "buttons": {},
+        "text": "{e_money} <b>Add Funds</b>\n\nSend the INR amount from ₹{min} to ₹{max}. It will be converted at 1 USDT = ₹{rate}.\n\nExample: <code>100</code>\nSend /cancel to stop.", "buttons": {},
     },
     "deposit_offer": {
         "title": "Deposit offer (sent after an unpaid QR)", "group": "Offers",

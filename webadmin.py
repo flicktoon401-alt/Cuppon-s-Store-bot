@@ -21,13 +21,14 @@ from aiohttp import web
 
 import config as C
 import screens as S
+from db import SEGMENT_LABELS
 from fmt import RATE, both, inr_only, money, rs, usdt
 
 log = logging.getLogger("webadmin")
 SIX = Decimal("0.000001")
 PAGE = 25
 _FAILS: dict[str, list] = {}
-BC = {"running": False, "sent": 0, "failed": 0, "total": 0, "started": 0.0, "done": False, "pinned": 0, "pin_failed": 0, "pin": False}
+BC = {"running": False, "sent": 0, "failed": 0, "total": 0, "started": 0.0, "done": False, "pinned": 0, "pin_failed": 0, "pin": False, "segment": "all"}
 REASONS = {
     "add": ["Refund", "Order failed / not delivered", "Deposit not credited (UPI / crypto)", "Replacement for faulty product", "Bonus / reward",
             "Giveaway / contest prize", "Referral reward", "Compensation for delay", "Correction of an earlier mistake", "Other (write a note)"],
@@ -623,21 +624,29 @@ async def r_broadcast(x):
     gsel = (f'<select name="group" id="bc-group" style="min-width:300px">{gopts}<option value="custom">Another chat (enter ID below)</option></select>' if gopts
             else '<select name="group" id="bc-group"><option value="custom">Enter a chat ID below</option></select>')
     tabs = "".join(f'<label class="seg"><input type="radio" name="target" value="{v}"{" checked" if v == "all" else ""}><span>{ic(i)}{t}</span></label>'
-                   for v, t, i in [("all", "All users", "users"), ("user", "One user", "search"), ("group", "Group or channel", "broadcast")])
+                   for v, t, i in [("all", "Users (segment)", "users"), ("user", "One user", "search"), ("group", "Group or channel", "broadcast")])
+    try:
+        seg_counts = await x.db.segment_counts()
+    except Exception:
+        seg_counts = {}
+    seg_opts = "".join(f'<option value="{k}">{e(lbl)} · {seg_counts.get(k, "?")} users</option>'
+                       for k, lbl in SEGMENT_LABELS.items())
     css = ('<style>.segs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.seg input{position:absolute;opacity:0}.seg span{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border:1px solid var(--line2);border-radius:10px;cursor:pointer;font-weight:600;color:var(--tx2);background:var(--surface)}'
            '.seg input:checked+span{border-color:var(--ac);color:var(--ac);background:var(--ac-soft)}.seg input:focus-visible+span{outline:2px solid var(--ac);outline-offset:2px}.opt{display:none;margin-bottom:14px}.opt.on{display:block}</style>')
-    js = ('<script>(function(){var r=document.querySelectorAll("input[name=target]"),o={all:null,user:document.getElementById("o-user"),group:document.getElementById("o-group")},cf=document.getElementById("bc-confirm"),'
+    js = ('<script>(function(){var r=document.querySelectorAll("input[name=target]"),o={all:document.getElementById("o-all"),user:document.getElementById("o-user"),group:document.getElementById("o-group")},cf=document.getElementById("bc-confirm"),'
           'g=document.getElementById("bc-group"),c=document.getElementById("bc-custom");function f(){var v=document.querySelector("input[name=target]:checked").value;for(var k in o){if(o[k])o[k].classList.toggle("on",k===v)}cf.style.display=v==="all"?"":"none";'
           'if(c)c.style.display=(v==="group"&&g.value==="custom")?"":"none"}[].forEach.call(r,function(i){i.addEventListener("change",f)});if(g)g.addEventListener("change",f);f()})();</script>')
     form = (f'{css}<form method="post" action="{x.p}/broadcast" class="panel">{hidden(x.csrf)}<div class="ph-in"><div><h2>Send a message</h2><p>Telegram HTML works: &lt;b&gt;bold&lt;/b&gt;, &lt;i&gt;italic&lt;/i&gt;, &lt;a href="…"&gt;link&lt;/a&gt;</p></div></div>'
             f'<div class="segs">{tabs}</div>'
+            f'<div class="opt on" id="o-all"><select name="segment" style="min-width:320px">{seg_opts}</select>'
+            f'<p class="hint">Segmented sends get fewer blocks and stop-alerts than blasting everyone.</p></div>'
             f'<div class="opt" id="o-user"><input name="user" placeholder="Telegram ID or @username" style="min-width:280px"></div>'
             f'<div class="opt" id="o-group">{gsel}<div style="margin-top:10px"><input name="chat_id" id="bc-custom" placeholder="-1001234567890 or @channelname" style="min-width:300px;display:none"></div>'
             f'<p class="hint">The bot must be an admin of the group or channel, with permission to post.</p></div>'
             f'<textarea name="text" placeholder="Write your message" required></textarea>'
             f'<div class="row"><label class="mu"><input type="checkbox" name="pin" value="1">Pin this message</label>'
             f'<label class="mu"><input type="checkbox" name="pin_loud" value="1">Notify members when pinned</label></div>'
-            f'<div class="row"><label class="mu" id="bc-confirm"><input type="checkbox" name="confirm">I confirm this goes to all users</label><button class="btn">Send</button></div></form>{js}')
+            f'<div class="row"><label class="mu" id="bc-confirm"><input type="checkbox" name="confirm">I confirm this goes to the selected segment</label><button class="btn">Send</button></div></form>{js}')
     return head("Broadcast", "Message everyone, one person, or a group. Pin it if it matters.") + st + form
 
 
@@ -783,9 +792,9 @@ async def _send(x, chat, text: str, pin: bool, loud: bool, thread=None):
         return True, False, str(ex)[:160]
 
 
-async def run_broadcast(x, text: str, pin: bool = False, loud: bool = False):
-    ids = await x.db.all_user_ids()
-    BC.update(running=True, sent=0, failed=0, total=len(ids), started=time.time(), done=False, pinned=0, pin_failed=0, pin=pin)
+async def run_broadcast(x, text: str, pin: bool = False, loud: bool = False, segment: str = "all"):
+    ids = await x.db.all_user_ids(segment=segment)
+    BC.update(running=True, sent=0, failed=0, total=len(ids), started=time.time(), done=False, pinned=0, pin_failed=0, pin=pin, segment=segment)
     for i, uid in enumerate(ids):
         ok, pinned, _err = await _send(x, uid, text, pin, loud)
         if ok:
@@ -797,7 +806,7 @@ async def run_broadcast(x, text: str, pin: bool = False, loud: bool = False):
         if i % 20 == 19:
             await asyncio.sleep(1.0)  # stay under Telegram's ~30 msg/s limit
     BC.update(running=False, done=True)
-    await x.db.audit("web", "broadcast_done", "", f"{BC['sent']} sent, {BC['failed']} failed" + (f", {BC['pinned']} pinned" if pin else ""))
+    await x.db.audit("web", "broadcast_done", BC.get("segment", "all"), f"{BC['sent']} sent, {BC['failed']} failed" + (f", {BC['pinned']} pinned" if pin else ""))
 
 
 # ───────────────────────── aiohttp wiring ─────────────────────────
@@ -1060,13 +1069,16 @@ def setup(app: web.Application, ctx):
                 flash_redirect(path, f"Could not send: {er}. Is the bot an admin there?", False)
             flash_redirect(path, "Posted and pinned in the group." if pinned else ("Posted. Pinning failed: " + er + " (give the bot the Pin messages right)" if pin else "Posted in the group."), not (pin and not pinned))
         if not form.get("confirm"):
-            flash_redirect(path, "Tick the confirmation box to send to all users.", False)
+            flash_redirect(path, "Tick the confirmation box to send to the selected segment.", False)
         if BC["running"]:
             flash_redirect(path, "A broadcast is already running.", False)
-        t = asyncio.create_task(run_broadcast(x, text, pin, loud))
+        segment = form.get("segment", "all")
+        if segment not in SEGMENT_LABELS:
+            segment = "all"
+        t = asyncio.create_task(run_broadcast(x, text, pin, loud, segment))
         ctx.bg.add(t)
         t.add_done_callback(ctx.bg.discard)
-        await x.db.audit("web", "broadcast_start", "", text[:80] + (" [pin]" if pin else ""))
+        await x.db.audit("web", "broadcast_start", segment, text[:80] + (" [pin]" if pin else ""))
         flash_redirect(path, "Broadcast started.")
 
     R = app.router

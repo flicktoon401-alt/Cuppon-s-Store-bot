@@ -252,3 +252,25 @@ create table if not exists public.web_accounts (
 );
 create index if not exists web_accounts_tg_idx on public.web_accounts (tg_id);
 alter table public.web_accounts enable row level security;
+
+-- ═══════════ v53: source tracking, funnel events, pending purchase (safe to re-run) ═══════════
+alter table public.users add column if not exists source text;               -- first-touch traffic source (start=src_<code>)
+alter table public.users add column if not exists source_at timestamptz;
+alter table public.users add column if not exists pending_product_key text;  -- product the user tried to buy with low balance
+alter table public.users add column if not exists pending_qty int;
+alter table public.users add column if not exists pending_at timestamptz;
+create index if not exists users_source_idx on public.users (source);
+
+create table if not exists public.funnel_events (
+  id          bigint generated always as identity primary key,
+  tg_id       bigint not null,
+  event       text not null,          -- start | product_view | deposit_started | deposit_credited | order_completed
+  source      text,
+  product_key text,
+  amount      numeric(18,6),
+  meta        jsonb,
+  created_at  timestamptz not null default now()
+);
+create index if not exists funnel_events_user_idx on public.funnel_events (tg_id, created_at desc);
+create index if not exists funnel_events_event_idx on public.funnel_events (event, created_at desc);
+alter table public.funnel_events enable row level security;
