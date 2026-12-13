@@ -248,6 +248,27 @@ footer p{color:var(--dim);font-size:14px;line-height:1.7;max-width:72ch;margin-t
 .info-box{display:flex;gap:10px;background:var(--surface2);border-radius:14px;padding:14px;margin-top:16px;font-size:13px;color:var(--dim);line-height:1.55}
 .sign-foot{text-align:center;font-size:14px;color:var(--dim);margin-top:16px}
 .sign-foot a{color:var(--accent);font-weight:600}
+/* auth / funds / orders */
+.field{margin-top:14px}
+.field label{display:block;font-size:13px;font-weight:600;color:var(--dim);margin-bottom:6px}
+.field input{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:13px 14px;font-size:15px;outline:0}
+.field input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgb(14 122 79/0.14)}
+.err{color:#C0392B;font-size:13px;line-height:1.5;min-height:18px;margin-top:10px}
+.err.ok{color:var(--accent)}
+.otp-row{display:flex;gap:8px;margin-top:14px}
+.otp-row input{width:44px;height:52px;text-align:center;font-size:20px;font-weight:700;border:1px solid var(--border);border-radius:12px;background:var(--surface);outline:0}
+.otp-row input:focus{border-color:var(--accent)}
+.qr-box{width:220px;height:220px;margin:16px auto;background:#fff;border-radius:12px;padding:10px;display:grid;place-items:center;overflow:hidden}
+.qr-box img{width:100%;height:100%;object-fit:contain}
+.pill-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pill-row button{border:1px solid var(--border);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;background:var(--surface)}
+.pill-row button:hover{border-color:var(--accent)}
+.ord{border-top:1px solid var(--border);padding:14px 0}
+.ord pre{white-space:pre-wrap;word-break:break-all;background:var(--surface2);padding:10px;margin:8px 0;font:13px system-ui,sans-serif;border:1px solid var(--border);border-radius:10px}
+.acct-bal{font-size:44px;font-weight:800;line-height:1;margin:8px 0 4px}
+.tile .logo-slot{position:absolute;inset:0;border-radius:26%;overflow:hidden;display:grid;place-items:center}
+.tile .logo-slot svg{width:46px;height:46px}
+.tile .logo-slot .mono{font-size:34px}
 /* toast */
 .toast{position:fixed;left:50%;bottom:calc(24px + var(--sab));transform:translate(-50%,80px);z-index:95;background:var(--ink);color:var(--bg);border-radius:999px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:12px;max-width:min(92vw,28rem);box-shadow:0 16px 40px -12px rgb(0 0 0/0.4);opacity:0;transition:transform .5s cubic-bezier(0.22,1.18,0.36,1),opacity .28s;pointer-events:none}
 .toast.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
@@ -264,7 +285,7 @@ footer p{color:var(--dim);font-size:14px;line-height:1.7;max-width:72ch;margin-t
 <body>
 <header id="hdr"><div class="hd">
   <a class="wordmark" href="#top">cuppons<b>.</b></a>
-  <nav class="main" aria-label="Main"><a href="#shop">Shop</a><a href="#how">How it works</a><a href="https://cupponsstore.shop/#/orders" target="_blank" rel="noopener">Orders</a></nav>
+  <nav class="main" aria-label="Main"><a href="#shop">Shop</a><a href="#how">How it works</a><a href="#" id="navOrders">Orders</a></nav>
   <span class="sp"></span>
   <button class="btn btn-dark btn-sm" id="signinBtn"><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>Sign in</button>
   <button class="cart-btn" id="cartBtn" aria-label="Open cart"><svg class="i" viewBox="0 0 24 24"><path d="M3 4h3l2 11h11l2-8H7"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg><span class="cart-badge" id="cartBadge" hidden>0</span></button>
@@ -326,20 +347,7 @@ footer p{color:var(--dim);font-size:14px;line-height:1.7;max-width:72ch;margin-t
 
 <div class="ov" id="ovSheet"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
 <aside class="drawer" id="drawer" aria-label="Cart"></aside>
-<div class="ov" id="ovSign"><div class="sheet" role="dialog" aria-modal="true">
-  <div class="handle"></div><button class="x" data-close-sign aria-label="Close">✕</button>
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Welcome back</h3>
-  <p style="color:var(--dim);margin-top:8px">One account for the website and the bot — same wallet, same orders, same delivery.</p>
-  <a class="sign-row tg" href="https://cupponsstore.shop/#/account" target="_blank" rel="noopener">
-    <svg viewBox="0 0 24 24" width="28" height="28" fill="#fff"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>
-    <span><b>Continue with Telegram</b><span>Confirm in the bot — no password to remember</span></span><span class="arr">→</span></a>
-  <a class="sign-row gm" href="https://cupponsstore.shop/#/account" target="_blank" rel="noopener">
-    <svg viewBox="0 0 24 24" width="28" height="28"><path fill="#EA4335" d="M12 5.5 21 3v18l-9-2.5L3 21V3l9 2.5z" opacity="0"/><path fill="#EA4335" d="M21 8.5 12 14 3 8.5V6l9 5.5L21 6v2.5z"/><path fill="#EA4335" d="M3 8.5 12 14v7l-9-2.5V8.5zm18 0L12 14v7l9-2.5V8.5z" opacity=".85"/></svg>
-    <span><b>Continue with Gmail</b><span>Or any email address, with a password</span></span><span class="arr">→</span></a>
-  <div class="info-box"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;flex:none"><path d="M12 2l8 3v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V5l8-3z"/></svg><span>Sign-in opens on cupponsstore.shop itself, so your password and Telegram confirmation never pass through this page.</span></div>
-  <p class="sign-foot">New here? <a href="https://cupponsstore.shop/#/account" target="_blank" rel="noopener">Create an account</a> or <a href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">start in the bot</a></p>
-</div></div>
+<div class="ov" id="ovSign"><div class="sheet" id="signSheet" role="dialog" aria-modal="true"></div></div>
 
 <div class="toast" id="toast" role="status"><span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></span><span id="toastText"></span><button id="toastCart">View cart</button></div>
 
@@ -381,16 +389,31 @@ const BRANDS=[
  ["arize","Arize","#0F172A","#FFFFFF",null],
  ["meshy","Meshy","#6D28D9","#FFFFFF",null]
 ];
-function brandOf(p){const n=(p.name+" "+(p.category||"")).toLowerCase();
+/* Brand logos: NEVER guess a brand from keywords. A brand-colour tile/SVG is
+   used ONLY when the product name itself contains that brand word; otherwise
+   the fallback is a neutral monogram tile. The live /w/logo/<id> image for
+   the exact product is always tried first (via JS-created <img>). */
+function brandOf(p){const n=(p.name||"").toLowerCase();
   for(const b of BRANDS){if(n.includes(b[0]))return b}
   return null}
 function monoOf(p){const w=(p.name||"?").trim().split(/\s+/);const t=(w[0][0]||"?")+(w[1]?w[1][0]:"");return {bg:"#2B2B31",fg:"#FFFFFF",glyph:`<span class="mono">${E(t.toUpperCase())}</span>`}}
-function brandTile(p,cls){const b=brandOf(p);
-  const inner=b?(b[4]||`<span class="mono">${E(b[1][0])}</span>`):monoOf(p).glyph;
-  const bg=b?b[2]:monoOf(p).bg;
+function fallbackInner(p){const b=brandOf(p);
+  if(b)return b[4]||`<span class="mono">${E(b[1][0])}</span>`;
+  return monoOf(p).glyph}
+function fallbackBg(p){const b=brandOf(p);return b?b[2]:"#2B2B31"}
+/* Returns a span whose content is the SAFE fallback (brand glyph only if the
+   name contains that brand, else neutral monogram). hydrateLogos() then tries
+   the live logo image with a JS-created <img> — no inline onerror anywhere. */
+function logoHTML(p,cls){const bg=fallbackBg(p);
   const border=(bg==="#FFFFFF")?'border:1px solid var(--border);':"";
-  return `<span class="${cls}" style="background:${bg};${border}" data-brand="${E(p.name)}"><img src="/w/logo/${E(p.id)}" alt="" loading="lazy" onerror="this.outerHTML='${(inner||"").replace(/'/g,"\\'")}';this.remove()">${inner}</span>`}
-function logoHTML(p,cls){return brandTile(p,cls)}
+  return `<span class="${cls} logo-slot" data-logo="${E(p.id)}" style="background:${bg};${border}">${fallbackInner(p)}</span>`}
+function hydrateLogos(root){(root||document).querySelectorAll(".logo-slot:not([data-hyd])").forEach(sp=>{
+  sp.dataset.hyd="1";
+  const img=document.createElement("img");
+  img.alt="";img.loading="lazy";img.style.cssText="width:100%;height:100%;object-fit:cover";
+  img.addEventListener("error",()=>{img.remove()});
+  img.addEventListener("load",()=>{sp.innerHTML="";sp.appendChild(img)});
+  img.src="/w/logo/"+sp.dataset.logo})}
 
 /* ---------- api ---------- */
 async function api(path,body){const o={credentials:"same-origin"};
@@ -405,7 +428,7 @@ function maxQty(p){return Math.max(1,Math.min(p.stock,p.max||p.stock||1))}
 /* ---------- hero ---------- */
 const HERO_BRANDS=["spotify","chatgpt","capcut","claude","apple music","notion","crunchyroll","nordvpn","adobe"];
 function heroPick(brand){const inStock=P.filter(p=>p.stock>0);
-  let m=inStock.find(p=>(p.name+" "+(p.category||"")).toLowerCase().includes(brand));
+  let m=inStock.find(p=>(p.name||"").toLowerCase().includes(brand));
   if(m)return m;
   const catMap={spotify:"music",chatgpt:"ai",capcut:"video",claude:"ai","apple music":"music",notion:"software",crunchyroll:"stream",nordvpn:"vpn",adobe:"design"};
   m=inStock.find(p=>((p.category||"")+" "+p.name).toLowerCase().includes(catMap[brand]||brand));
@@ -414,11 +437,10 @@ function renderHero(){const total=P.length,inStock=P.filter(p=>p.stock>0).length
   $("#stockEyebrow").textContent=`${inStock} of ${total} products in stock`;
   countUp($("#statProducts"),total);countUp($("#statRate"),cfg.rate||RATE);countUp($("#statMin"),cfg.min_inr||MIN_TOPUP);
   const tiles=HERO_BRANDS.map((b,i)=>{const p=heroPick(b);if(!p)return "";
-    return `<button class="tile" data-k="${E(p.key)}" style="--d:${6.4+i*0.4}s" aria-label="${E(p.name)}"><span class="glyph" style="position:absolute;inset:0;display:grid;place-items:center">${logoHTML(p,"").replace(/^<span[^>]*>/,"").replace(/<\/span>$/,"")}</span><span class="chip">${fmtUSDT(p.usd)} <small>USDT</small></span></button>`}).join("");
+    return `<button class="tile" data-k="${E(p.key)}" style="--d:${6.4+i*0.4}s;background:${fallbackBg(p)}" aria-label="${E(p.name)}">${logoHTML(p,"")}<span class="chip">${fmtUSDT(p.usd)} <small>USDT</small></span></button>`}).join("");
   $("#heroTiles").innerHTML=tiles;
+  hydrateLogos($("#heroTiles"));
   $$("#heroTiles .tile").forEach(t=>{const p=byKey(t.dataset.k);if(!p)return;
-    const b=brandOf(p);t.style.background=b?b[2]:"#2B2B31";
-    const img=t.querySelector("img");if(img){img.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:26%"}
     t.onclick=()=>openSheet(p)})}
 function countUp(el,target){const t0=performance.now(),dur=1100;
   const step=t=>{const k=Math.min(1,(t-t0-550)/dur);el.textContent=k<=0?"0":Math.round(target*(k<1?1-Math.pow(1-k,3):1)).toLocaleString("en-IN");if(k<1)requestAnimationFrame(step)};
@@ -434,7 +456,7 @@ function renderMarquee(){const seen=new Set(),items=[];
     if(seen.has(key))return;seen.add(key);items.push(p)});
   const list=items.slice(0,18);
   const html=list.map(p=>`<span class="mq-item">${logoHTML(p,"lg")}<span><b>${E(p.name)}</b><span>${fmtUSDT(p.usd)} USDT · in stock</span></span></span>`).join("");
-  $("#mqTrack").innerHTML=html+html}
+  $("#mqTrack").innerHTML=html+html;hydrateLogos($("#mqTrack"))}
 
 /* ---------- catalog ---------- */
 const CATS=[["All",null],["AI tools",["ai","gpt","chat","claude","gemini","midjourney","openai","copilot"]],
@@ -472,6 +494,7 @@ function renderGrid(){const l=filtered();
   if(!l.length){g.innerHTML=`<div class="empty"><h3>Nothing matches that</h3><p>Try a different search or category.</p><button class="btn btn-dark" id="clearF">Clear filters</button></div>`;
     $("#clearF").onclick=()=>{curQ="";curCat="All";stockOnly=false;$("#q").value="";renderChips();renderGrid()};return}
   g.innerHTML=`<div class="grid">${l.map(cardHTML).join("")}</div>`;
+  hydrateLogos(g);
   $$("#grid .card").forEach(c=>{c.addEventListener("pointermove",e=>{const r=c.getBoundingClientRect();
     c.style.setProperty("--mx",((e.clientX-r.left)/r.width*100)+"%");c.style.setProperty("--my",((e.clientY-r.top)/r.height*100)+"%")});
     c.addEventListener("click",e=>{const add=e.target.closest("[data-add]"),inc=e.target.closest("[data-inc]"),dec=e.target.closest("[data-dec]");
@@ -502,10 +525,12 @@ function renderDrawer(){const d=$("#drawer");const rows=Object.entries(cart).map
     <h3 style="font-size:20px">Nothing here yet</h3><p>Add a plan from the catalog and it will show up here.</p>
     <button class="btn btn-dark" id="browseBtn">Browse products</button></div>`}</div>
   ${rows.length?`<div class="total"><span style="color:var(--dim)">Total</span><span class="price"><b>${fmtUSDT(tot)}</b> <small>USDT</small><span class="inr">${fmtINR(tot)}</span></span></div>
-  <a class="btn btn-dark" style="width:100%;margin-top:16px" href="https://cupponsstore.shop/#/shop" target="_blank" rel="noopener">Checkout on cupponsstore.shop</a>
+  <button class="btn btn-dark" style="width:100%;margin-top:16px" id="checkoutBtn">Checkout with wallet</button>
   <a class="btn btn-light" style="width:100%;margin-top:10px" href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">Or buy in the Telegram bot</a>
-  <p class="note">Payment comes out of your shop wallet, so checkout finishes on the shop — sign in there and pick these same products.</p>
+  <p class="note">Payment comes out of your shop wallet. Sign in first if you have not already.</p>
   <button class="clear-cart" id="clearCart">Clear cart</button>`:""}`;
+  hydrateLogos(d);
+  const co=$("#checkoutBtn");if(co)co.onclick=doCheckout;
   $("#closeDrawer").onclick=closeDrawer;
   const br=$("#browseBtn");if(br)br.onclick=()=>{closeDrawer();location.hash="#shop"};
   const cc=$("#clearCart");if(cc)cc.onclick=()=>{cart={};saveCart();badgePop();renderGrid();renderDrawer()};
@@ -526,6 +551,7 @@ function openSheet(p){if(!p)return;const s=stockLabel(p),q=cart[p.key]||0;
     <ul class="desc">${desc.map(d=>`<li>${E(d)}</li>`).join("")}</ul>
     <div class="foot">${priceHTML(p.usd)}<span style="display:flex;gap:8px">${action}</span></div>`;
   $("#ovSheet").classList.add("on");
+  hydrateLogos($("#sheet"));
   const add=$("#sheetAdd");if(add)add.onclick=()=>{addToCart(p,add);closeSheet()};
   const vc=$("#sheetCart");if(vc)vc.onclick=()=>{closeSheet();openDrawer()};
   const c2=$("#sheetClose2");if(c2)c2.onclick=closeSheet;
@@ -536,20 +562,232 @@ function closeSheet(){const s=$("#sheet");s.classList.add("out");
 $("#ovSheet").addEventListener("click",e=>{if(e.target.id==="ovSheet"||e.target.closest("[data-close-sheet]"))closeSheet()});
 addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();closeDrawer();$("#ovSign").classList.remove("on")}});
 
-/* ---------- sign-in ---------- */
-function openSign(){$("#ovSign").classList.add("on")}
-function closeSign(){$("#ovSign").classList.remove("on")}
+/* ---------- sign-in (REAL, in-page) ---------- */
+let me=null, tgTimer=null, fundTimer=null, fundTick=null;
+const stopTg=()=>{clearInterval(tgTimer);tgTimer=null};
+const stopFund=()=>{clearInterval(fundTimer);clearInterval(fundTick);fundTimer=null;fundTick=null};
+function updateHeader(){const b=$("#signinBtn");
+  if(me){b.innerHTML="";const t=document.createElement("span");t.textContent=`${me.name} · ${fmtUSDT(me.balance_usd)} USDT`;b.appendChild(t)}
+  else b.innerHTML=`<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>Sign in`}
+function signShell(inner){$("#signSheet").innerHTML=`<div class="handle"></div><button class="x" data-close-sign aria-label="Close">✕</button>`+inner}
+function openSign(){stopTg();stopFund();renderSignHome();$("#ovSign").classList.add("on")}
+function closeSign(){stopTg();stopFund();$("#ovSign").classList.remove("on")}
+function renderSignHome(){signShell(`
+  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Welcome back</h3>
+  <p style="color:var(--dim);margin-top:8px">One account for the website and the bot — same wallet, same orders, same delivery.</p>
+  <button class="sign-row tg" id="tgBtn">
+    <svg viewBox="0 0 24 24" width="28" height="28" fill="#fff"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>
+    <span><b>Continue with Telegram</b><span>Confirm in the bot — no password to remember</span></span><span class="arr">→</span></button>
+  <button class="sign-row gm" id="emailBtn">
+    <svg viewBox="0 0 24 24" width="28" height="28"><path fill="#EA4335" d="M21 8.5 12 14 3 8.5V6l9 5.5L21 6v2.5z"/><path fill="#EA4335" d="M3 8.5 12 14v7l-9-2.5V8.5zm18 0L12 14v7l9-2.5V8.5z" opacity=".85"/></svg>
+    <span><b>Continue with email</b><span>Sign in or create an account with your email</span></span><span class="arr">→</span></button>
+  <div class="info-box"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;flex:none"><path d="M12 2l8 3v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V5l8-3z"/></svg><span>Your password never leaves this page except to the shop server itself, and Telegram confirmation happens inside Telegram.</span></div>
+  <p class="sign-foot">New here? Create an account with your email below, or <a href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">start in the bot</a></p>`);
+  $("#tgBtn").onclick=()=>tgLogin("login");
+  $("#emailBtn").onclick=renderEmailStep}
+async function tgLogin(mode){const err=()=>$("#signErr");
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Telegram sign-in</h3>
+  <p style="color:var(--dim);margin-top:8px">Opening Telegram… tap <b>Yes</b> in the bot to confirm. Waiting for your confirmation.</p>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-light" style="width:100%;margin-top:12px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=renderSignHome;
+  try{const r=await api("/tg/start",{mode});
+    window.open(r.url,"_blank");
+    stopTg();tgTimer=setInterval(async()=>{try{const s=await api("/tg/poll",{token:r.token});
+      if(s.status==="done"){stopTg();await afterSignIn(mode==="link"?"Telegram connected":"Signed in")}
+      else if(s.status==="denied"){stopTg();if(err())err().textContent="Cancelled in Telegram. Try again."}
+      else if(s.status==="expired"){stopTg();if(err())err().textContent="Link expired. Try again."}}catch{}},2000)}
+  catch(e){if(err())err().textContent=e.message}}
+async function afterSignIn(msg){try{me=(await api("/me")).me}catch{me=null}
+  updateHeader();closeSign();if(me)showToast(msg+" · "+me.name)}
+function renderEmailStep(){signShell(`
+  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Continue with email</h3>
+  <p style="color:var(--dim);margin-top:8px">Sign in or create an account with your email. No Google sign-in — just email and a password.</p>
+  <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com"></div>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="emGo">Continue</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=renderSignHome;
+  $("#em").focus();
+  $("#emGo").onclick=async()=>{const email=$("#em").value.trim(),eEl=$("#signErr");
+    try{const r=await api("/auth/check",{email});r.exists?renderPwStep(email):renderSignupStep(email,r.otp)}
+    catch(e){eEl.textContent=e.message}}}
+function renderPwStep(email){signShell(`
+  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Welcome back</h3>
+  <p style="color:var(--dim);margin-top:8px">${E(email)}</p>
+  <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"></div>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="pwGo">Sign in</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=renderEmailStep;
+  $("#pw").focus();
+  $("#pwGo").onclick=async()=>{const eEl=$("#signErr");
+    try{await api("/login",{email,password:$("#pw").value});await afterSignIn("Signed in")}
+    catch(e){eEl.textContent=e.message}}}
+function renderSignupStep(email){signShell(`
+  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Create your account</h3>
+  <p style="color:var(--dim);margin-top:8px">New here — ${E(email)}</p>
+  <div class="field"><label for="nm">Name</label><input id="nm" autocomplete="name"></div>
+  <div class="field"><label for="pw">Password (8+ characters)</label><input id="pw" type="password" autocomplete="new-password"></div>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="suGo">Create account</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=renderEmailStep;
+  $("#suGo").onclick=async()=>{const eEl=$("#signErr");
+    try{const r=await api("/signup",{email,name:$("#nm").value,password:$("#pw").value});
+      if(r.verify)renderOtpStep(email);else await afterSignIn("Account created")}
+    catch(e){eEl.textContent=e.message}}}
+function renderOtpStep(email){signShell(`
+  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Check your email</h3>
+  <p style="color:var(--dim);margin-top:8px">We sent a 6-digit code to ${E(email)}. It is valid for 10 minutes.</p>
+  <div class="otp-row" id="otpBox">${[0,1,2,3,4,5].map(i=>`<input maxlength="1" inputmode="numeric" aria-label="Digit ${i+1}">`).join("")}</div>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=renderEmailStep;
+  const boxes=$$("#otpBox input");
+  const run=async()=>{const code=boxes.map(b=>b.value).join("");
+    try{await api("/verify",{email,code});await afterSignIn("Verified")}
+    catch(e){$("#signErr").textContent=e.message}};
+  boxes.forEach((b,i)=>{b.addEventListener("input",()=>{b.value=b.value.replace(/\D/g,"");
+      if(b.value&&boxes[i+1])boxes[i+1].focus();
+      if(boxes.every(x=>x.value))run()});
+    b.addEventListener("keydown",e=>{if(e.key==="Backspace"&&!b.value&&boxes[i-1])boxes[i-1].focus()});
+    b.addEventListener("paste",e=>{const t=(e.clipboardData.getData("text")||"").replace(/\D/g,"").slice(0,6);
+      if(t){e.preventDefault();boxes.forEach((x,j)=>x.value=t[j]||"");run()}})});
+  boxes[0].focus()}
+/* ---------- account view ---------- */
+function openAccount(){if(!me){openSign();return}
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">${E(me.name)}</h3>
+  <p style="color:var(--dim)">${E(me.email||"")}${me.telegram?" · Telegram connected":""}</p>
+  <div style="margin-top:16px"><span style="font-size:13px;color:var(--dim)">Wallet balance</span>
+  <div class="acct-bal">${fmtUSDT(me.balance_usd)} <small style="font-size:16px;color:var(--dim)">USDT</small></div>
+  <span style="color:var(--dim);font-size:14px">${fmtINR(me.balance_usd)} · spent ${fmtUSDT(me.spent_usd)} USDT</span></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:18px" id="acctFunds">Add funds</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="acctOrders">My orders</button>
+  ${me.telegram?"":`<button class="btn btn-light" style="width:100%;margin-top:10px" id="acctLink">Connect Telegram</button>`}
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="acctOut">Sign out</button>`);
+  $("#ovSign").classList.add("on");
+  $("#acctFunds").onclick=()=>openFunds();
+  $("#acctOrders").onclick=openOrders;
+  const lk=$("#acctLink");if(lk)lk.onclick=()=>tgLogin("link");
+  $("#acctOut").onclick=async()=>{try{await api("/logout",{})}catch{}me=null;updateHeader();closeSign();showToast("Signed out")}}
+/* ---------- orders view ---------- */
+async function openOrders(){if(!me){openSign();return}
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">My orders</h3>
+  <div id="ordList" style="margin-top:8px"><p style="color:var(--dim)">Loading…</p></div>
+  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
+  $("#backSign").onclick=openAccount;
+  $("#ovSign").classList.add("on");
+  try{const r=await api("/orders");const list=$("#ordList");if(!list)return;
+    if(!r.orders.length){list.innerHTML=`<div class="empty"><h3>No orders yet</h3><p>Your first order shows up here.</p></div>`;return}
+    list.innerHTML=r.orders.map(o=>`<div class="ord"><div style="display:flex;justify-content:space-between;gap:12px"><b>${E(o.name)} ×${o.quantity}</b><span class="price"><b>${fmtUSDT(o.usd)}</b> <small>USDT</small></span></div>
+    <span class="stock ${o.status==="failed"?"out":""}"><i></i>${E(o.status)} · ${E((o.created_at||"").slice(0,10))}</span>
+    ${o.items&&o.items.length?`<details style="margin-top:8px"><summary>Delivered items</summary>${o.items.map(t=>`<pre>${E(t)}</pre><button class="btn btn-light" style="padding:8px 14px" data-copy="${E(t)}">Copy</button>`).join("")}</details>`:""}</div>`).join("");
+    $$("#ordList [data-copy]").forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);showToast("Copied")}catch{showToast("Copy failed")}})}
+  catch(e){const l=$("#ordList");if(l)l.innerHTML=`<p class="err">${E(e.message)}</p>`}}
+/* ---------- add funds (real UPI QR) ---------- */
+async function openFunds(preInr){if(!me){openSign();return}
+  stopFund();
+  const lo=Math.max(10,Math.round(cfg.min_inr||MIN_TOPUP)),hi=Math.round(cfg.max_inr||50000);
+  const def=preInr||Math.max(lo,200);
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Add funds</h3>
+  <p style="color:var(--dim);margin-top:8px">UPI QR — scan with any UPI app. Balance is added in USDT at ₹100 per USDT.</p>
+  <div class="field"><label for="am">Amount (₹${lo.toLocaleString("en-IN")}–₹${hi.toLocaleString("en-IN")})</label><input id="am" type="number" inputmode="numeric" value="${def}"></div>
+  <div class="pill-row">${[100,500,1000,2000].filter(v=>v>=lo&&v<=hi).map(v=>`<button data-amt="${v}">₹${v}</button>`).join("")}</div>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="mkQr">Generate QR</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
+  $("#ovSign").classList.add("on");
+  $("#backSign").onclick=openAccount;
+  $$("#signSheet [data-amt]").forEach(b=>b.onclick=()=>{$("#am").value=b.dataset.amt});
+  $("#mkQr").onclick=async()=>{const eEl=$("#signErr"),btn=$("#mkQr");btn.disabled=true;
+    try{const d=await api("/deposit",{inr:+$("#am").value});showQr(d)}
+    catch(e){eEl.textContent=e.message;btn.disabled=false}}}
+function showQr(d){let left=d.expires_in||600;const tot=left;
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Scan to pay</h3>
+  <div style="text-align:center;margin-top:8px"><span class="price"><b style="font-size:24px">₹${(+d.inr).toLocaleString("en-IN")}</b> <small>≈ ${fmtUSDT(d.usd)} USDT</small></span></div>
+  <div class="qr-box" id="qrBox"></div>
+  <p style="text-align:center;font-size:14px;color:var(--dim)">Expires in <b class="num" id="qrTime"></b> · Pay with any UPI app. We detect it automatically.</p>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
+  const img=document.createElement("img");img.alt="UPI QR code";
+  img.addEventListener("error",()=>{$("#signErr").textContent="Could not load the QR image. Try again."});
+  img.src=d.image;$("#qrBox").appendChild(img);
+  $("#backSign").onclick=()=>{stopFund();openAccount()};
+  const tick=()=>{if(left<=0){stopFund();$("#signErr").textContent="QR expired. Nothing was charged — generate a new one.";return}
+    const t=$("#qrTime");if(t)t.textContent=Math.floor(left/60)+":"+String(left%60).padStart(2,"0");left--};
+  tick();stopFund();fundTick=setInterval(tick,1000);
+  fundTimer=setInterval(async()=>{try{const s=await api("/deposit/"+encodeURIComponent(d.ref));
+    if(s.status==="paid"){stopFund();if(s.me)me=s.me;updateHeader();
+      signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+      <h3 style="font-size:30px;font-weight:800;margin-top:12px">₹${(+d.inr).toLocaleString("en-IN")} added</h3>
+      <p style="color:var(--dim);margin-top:8px">Your new balance is ${fmtUSDT(me?me.balance_usd:0)} USDT.</p>
+      <button class="btn btn-dark" style="width:100%;margin-top:16px" id="backSign">Done</button>`);
+      $("#backSign").onclick=()=>{closeSign();renderGrid()}}
+    else if(s.status==="closed"){stopFund();$("#signErr").textContent="Payment closed. Nothing was charged."}}catch{}},3000)}
+/* ---------- checkout (REAL, wallet) ---------- */
+const randHex=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
+async function doCheckout(){closeDrawer();
+  if(!me){openSign();showToast("Sign in to checkout");return}
+  const items=Object.entries(cart).map(([k,q])=>[byKey(k),q]).filter(r=>r[0]);
+  if(!items.length){showToast("Your cart is empty");return}
+  const tot=items.reduce((a,[p,q])=>a+p.usd*q,0);
+  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Checkout</h3>
+  <p style="color:var(--dim);margin-top:8px">${items.length} item(s) · Total <b>${fmtUSDT(tot)} USDT</b> (${fmtINR(tot)}) · Wallet balance ${fmtUSDT(me.balance_usd)} USDT</p>
+  <div class="err" id="signErr"></div>
+  <button class="btn btn-dark" style="width:100%;margin-top:16px" id="payBtn">Pay ${fmtUSDT(tot)} USDT from wallet</button>
+  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back to cart</button>`);
+  $("#ovSign").classList.add("on");
+  $("#backSign").onclick=()=>{closeSign();openDrawer()};
+  $("#payBtn").onclick=async()=>{const btn=$("#payBtn"),eEl=$("#signErr");btn.disabled=true;btn.textContent="Processing…";
+    const bought=[];
+    try{for(const [p,q] of items){
+        const r=await api("/buy",{product:p.key,quantity:q,ref:randHex()});
+        bought.push(p.key);
+        if(r.balance_usd!=null&&me)me.balance_usd=r.balance_usd}
+      items.forEach(([p])=>delete cart[p.key]);saveCart();badgePop();renderGrid();renderDrawer();
+      signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
+      <h3 style="font-size:30px;font-weight:800;margin-top:12px">Order placed</h3>
+      <p style="color:var(--dim);margin-top:8px">Your items are in Orders. If an item needs delivery in Telegram, it also lands in the bot.</p>
+      <button class="btn btn-dark" style="width:100%;margin-top:16px" id="seeOrders">See my orders</button>
+      <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">Continue shopping</button>`);
+      $("#seeOrders").onclick=openOrders;
+      $("#backSign").onclick=closeSign}
+    catch(e){const short=tot-(me?me.balance_usd:0);
+      if(short>0){eEl.textContent=`Not enough wallet balance — you are short ${fmtUSDT(short)} USDT (${fmtINR(short)}). Add funds to continue.`;
+        const fb=document.createElement("button");fb.className="btn btn-dark";fb.style.cssText="width:100%;margin-top:10px";
+        fb.textContent=`Add ₹${Math.ceil(short*RATE)} to wallet`;
+        fb.onclick=()=>openFunds(Math.ceil(short*RATE));
+        eEl.after(fb)}
+      else eEl.textContent=e.message;
+      btn.disabled=false;btn.textContent=`Pay ${fmtUSDT(tot)} USDT from wallet`}}}
 $("#ovSign").addEventListener("click",e=>{if(e.target.id==="ovSign"||e.target.closest("[data-close-sign]"))closeSign()});
-$("#signinBtn").onclick=openSign;$("#heroSignin").onclick=openSign;
+$("#signinBtn").onclick=()=>{me?openAccount():openSign()};
+$("#heroSignin").onclick=openSign;
 $("#howSignin").onclick=e=>{e.preventDefault();openSign()};
+$("#navOrders").onclick=e=>{e.preventDefault();openOrders()};
 $("#cartBtn").onclick=openDrawer;$("#toastCart").onclick=()=>{$("#toast").classList.remove("on");openDrawer()};
 
 /* ---------- boot ---------- */
 async function load(){renderSkeletons();
   try{cfg=await api("/config");const r=await api("/products");P=r.products||[]}
-  catch(e){P=[];$("#grid").innerHTML=`<div class="empty"><h3>Catalog is offline</h3><p>${E(e.message)}</p><button class="btn btn-dark" onclick="location.reload()">Retry</button></div>`;return}
+  catch(e){P=[];$("#grid").innerHTML=`<div class="empty"><h3>Catalog is offline</h3><p>${E(e.message)}</p><button class="btn btn-dark" id="retryLoad">Retry</button></div>`;
+    $("#retryLoad").onclick=()=>location.reload();return}
   $("#updatedAt").textContent=new Date().toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
   renderHero();renderMarquee();renderChips();renderGrid();badgePop();
+  try{me=(await api("/me")).me}catch{me=null}
+  updateHeader();
   const io=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){en.target.classList.add("in");io.unobserve(en.target)}}),{threshold:0.12});
   $$(".rv").forEach(el=>io.observe(el))}
 $("#refreshBtn").onclick=async e=>{const b=e.currentTarget;b.innerHTML=`<span class="spin"></span> Refreshing…`;await load();b.textContent="↻ Refresh prices"};
