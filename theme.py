@@ -310,6 +310,46 @@ def brand_tag(p: dict) -> str:
 LOGO_DIR = Path(__file__).parent / "logos"
 _LOGO_KEYS = ("image_url", "image", "logo_url", "logo", "icon_url", "icon", "thumbnail", "thumb", "img")
 
+# Brand keyword (matched against the product NAME only, longest first) ->
+# Simple Icons slug (https://cdn.simpleicons.org/<slug>). Used as a logo
+# fallback when the supplier sends no image, no admin photo exists and no
+# custom-emoji logo is mapped. A wrong slug just 404s and the caller falls
+# back to a neutral monogram — never guess a brand from the category.
+SIMPLEICON_SLUGS = {
+    "prime video": "amazonprimevideo", "apple music": "applemusic", "chatgpt": "openai",
+    "microsoft copilot": "microsoftcopilot", "google gemini": "googlegemini",
+    "adobe photoshop": "adobephotoshop", "adobe premiere": "adobepremierepro",
+    "adobe illustrator": "adobeillustrator", "adobe acrobat": "adobereader",
+    "spotify": "spotify", "netflix": "netflix", "youtube": "youtube", "canva": "canva",
+    "notion": "notion", "capcut": "capcut", "claude": "claude", "gemini": "googlegemini",
+    "midjourney": "midjourney", "perplexity": "perplexity", "copilot": "microsoftcopilot",
+    "crunchyroll": "crunchyroll", "nordvpn": "nordvpn", "surfshark": "surfshark",
+    "expressvpn": "expressvpn", "proton": "protonvpn", "adobe": "adobe", "duolingo": "duolingo",
+    "udemy": "udemy", "gaana": "gaana", "deezer": "deezer", "tidal": "tidal",
+    "soundcloud": "soundcloud", "coursera": "coursera", "skillshare": "skillshare",
+    "telegram": "telegram", "instagram": "instagram", "facebook": "facebook",
+    "tiktok": "tiktok", "discord": "discord", "linkedin": "linkedin", "whatsapp": "whatsapp",
+    "twitch": "twitch", "reddit": "reddit", "snapchat": "snapchat", "pinterest": "pinterest",
+    "vimeo": "vimeo", "dropbox": "dropbox", "trello": "trello", "asana": "asana",
+    "airtable": "airtable", "grammarly": "grammarly", "kaspersky": "kaspersky",
+    "autodesk": "autodesk", "microsoft": "microsoft", "google": "google", "amazon": "amazon",
+    "steam": "steam", "xbox": "xbox", "playstation": "playstation", "roblox": "roblox",
+    "zoom": "zoom", "slack": "slack", "github": "github", "figma": "figma",
+    "windows": "windows", "office": "microsoftoffice",
+}
+
+
+def simpleicons_slug(p: dict) -> str | None:
+    """Simple Icons slug for a product, from its NAME only (never the category).
+
+    Returns None when no known brand word appears in the name, so the caller
+    falls back to a neutral monogram instead of a wrong brand logo."""
+    name = str(p.get("name", "")).lower()
+    for kw in sorted(SIMPLEICON_SLUGS, key=len, reverse=True):
+        if kw in name:
+            return SIMPLEICON_SLUGS[kw]
+    return None
+
 
 def logo_src(p: dict):
     """Photo card source: 1) admin-uploaded photo (file_id)  2) supplier image URL  3) ./logos/<keyword>.png"""
@@ -356,10 +396,25 @@ def raw_category(p: dict) -> str | None:
 
 
 def category_of(p: dict) -> str:
+    """Category label, derived from the product NAME.
+
+    The supplier's raw category is only trusted when it is a generic
+    category word (Streaming, Music, …). A brand-like raw category (e.g.
+    "Spotify" on a Gaana product, "Software" on a VPN) is ignored, because
+    it mislabels the card. VPN is checked before Software: the old order
+    put every VPN product under Software, since "vpn" was in the Software
+    keyword list."""
     c = raw_category(p)
     if c:
-        return c.title()[:24]
+        cl = c.strip().lower()
+        generic = ("stream", "music", "ai tool", "software", "gaming", "social",
+                   "learn", "design", "video", "vpn", "education", "other")
+        if any(g in cl for g in generic) and len(cl) <= 20:
+            return c.title()[:24]
+        # brand-like raw category (e.g. "Spotify", "Netflix"): ignore it.
     hay = f"{p.get('name', '')} {p.get('key', '')}".lower()
+    if any(kw in hay for kw in ("vpn", "nord", "surfshark", "expressvpn", "proton")):
+        return "VPN"
     for cat in ("AI Tools", "Music", "Streaming", "Gaming", "Social", "Software"):
         if any(kw in hay for kw in CAT_KEYS[cat]):
             return cat

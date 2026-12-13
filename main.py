@@ -1601,19 +1601,41 @@ async def notify_deposit(bot: Bot, d: dict, ref: str, new_balance):
             await bot.send_message(a, text, reply_markup=kb([btn("Open user", f"au:{d['tg_id']}", "primary")]))
 
 
+web_credit_lock = asyncio.Lock()
+
+
 async def credit_deposit(bot: Bot, ref: str, extra: dict | None = None):
-    rows = await db.claim_deposit(ref, extra)
-    if not rows:
-        return  # already credited (IPN retried) — idempotent
-    d = rows[0]
-    bon = await bonus.take(db, d["tg_id"], bonus.deposit_inr(d))  # v31: bonus only for users who were sent the offer, once
-    try:
-        nb = await db.adjust_balance(d["tg_id"], Decimal(str(d["amount"])) + bon)
-    except Exception:
-        if bon > 0:
-            await bonus.give_back(db, d["tg_id"])
-        await db.update_deposit(ref, {"credited": False, "status": "waiting" if extra else "confirming", "utr": None})  # let the IPN retry
-        raise
+    if ref.startswith("DPW"):
+        # Web QR credits share the webhook and browser polling path. Commit the
+        # wallet and credited marker together even if one request loses its response.
+        async with web_credit_lock:
+            d = await db.get_deposit(ref)
+            if not d or d["credited"]:
+                return
+            bon = await bonus.take(db, d["tg_id"], bonus.deposit_inr(d))
+            try:
+                result = await db._req("POST", "/rpc/web_credit_deposit", body={
+                    "p_ref": ref, "p_utr": (extra or {}).get("utr"), "p_bonus": bon, "p_uid": d["tg_id"]})
+            except Exception:
+                if bon > 0 and not (await db.get_deposit(ref))["credited"]:
+                    await bonus.give_back(db, d["tg_id"])
+                raise
+            if not result:
+                return
+            d, nb = result["deposit"], Decimal(str(result["balance"]))
+    else:
+        rows = await db.claim_deposit(ref, extra)
+        if not rows:
+            return  # already credited (IPN retried) — idempotent
+        d = rows[0]
+        bon = await bonus.take(db, d["tg_id"], bonus.deposit_inr(d))  # v31: bonus only for users who were sent the offer, once
+        try:
+            nb = await db.adjust_balance(d["tg_id"], Decimal(str(d["amount"])) + bon)
+        except Exception:
+            if bon > 0:
+                await bonus.give_back(db, d["tg_id"])
+            await db.update_deposit(ref, {"credited": False, "status": "waiting" if extra else "confirming", "utr": None})  # let the IPN retry
+            raise
     if bon > 0:
         spawn(db.audit(f"user:{d['tg_id']}", "deposit_bonus", ref, f"+${money(bon)}"))
     added = f"{money(d['amount'])} USDT (₹{inr(d['inr_amount'])})" if d.get("inr_amount") else both(d["amount"])
