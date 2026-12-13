@@ -1,110 +1,60 @@
-# Cuppons Store Bot — Deploy Guide (v55 package)
+# Cuppons Store v57
 
-This package is the v53 bot code (source tracking, pending-purchase resume,
-segmented broadcast, honest referral wording, USDT-first prices) plus the
-premium storefront (`web/index.html`, porcelain/green Sora design,
-"Premium plans. Without the premium price.") — with the production fixes
-below (login/checkout really work in-page, real brand logos, working
-Add Funds with UPI QR + honest Crypto/Binance Pay options).
+## v56 se upgrade
 
-No secrets are included in this package. Never commit a `.env` file.
+Is release mein sirf storefront aur uske browser tests badle hain. Agar v56 pehle se deploy hai, poora `web/` folder update karke redeploy karein. Is update ke liye database migration, nayi environment variables ya additional packages ki zaroorat nahi hai. CDN par static files cache karte hain to HTML aur assets ko saath refresh karein.
 
-## What changed in v55 (vs v54)
+- Scroll effects `web/assets/motion.js` aur `web/assets/motion.css` mein hain. Normal wheel, touch aur keyboard controls browser handle karta hai.
+- Catalog mein products pehli baar dikhne par row mein stagger hokar aate hain. Upar ki taraf scroll karne par phone ka full header wapas aata hai. Search ke paas circular progress button se seedha top par laut sakte hain.
+- Device ki Reduce Motion setting on karne par animation aur smooth scrolling band ho jaati hai.
 
-Backend (`website.py`, `theme.py`):
-- Product descriptions are no longer cut at 220 characters — the API now
-  returns up to 2000 chars, and the product sheet shows the full text.
-- `/w/logo/<id>` now falls back to the Simple Icons CDN (brand logo keyed
-  by a word in the product NAME only) when the supplier sends no image,
-  no admin photo exists and no emoji logo is mapped. This is why most
-  products used to show monogram tiles.
-- Category labels are derived from the product name (VPN checked before
-  Software); a brand-like supplier category (e.g. "Spotify" on a Gaana
-  product) is ignored instead of mislabelling the card.
+## v55 se upgrade
 
-Storefront (`web/index.html`):
-- Real in-page sign-in (Telegram `/tg/start` + `/tg/poll`, email
-  `/auth/check` + `/login` + `/signup` + `/verify`) and real wallet
-  checkout (`/buy` per item) — no more loops back to the homepage.
-- Add Funds is visible everywhere: header button, cart drawer button,
-  How-it-works step 02, account view. UPI QR via `POST /deposit`
-  (Razorpay); if UPI top-up is off server-side the sheet says so plainly.
-  Crypto (CCPayment) and Binance Pay are shown honestly as "in the
-  Telegram bot" — the website has no crypto top-up endpoint, so no fake
-  working buttons.
-- Logos load as real `<img>` elements: live `/w/logo/<id>` first, then
-  Simple Icons CDN, then a neutral monogram. No inline `onerror` handlers.
-- Refresh Prices can no longer get stuck on "Refreshing…" (button always
-  restored, 15s timeout, error toast, timestamp only on fresh data).
-- Hero stats: only the product count animates; ₹100/USDT and ₹10 min.
-  top-up are static, so they never flash wrong values mid-animation.
-- Hero tiles can no longer overflow/cut off (single column below 1024px,
-  capped tile width, smaller price pills).
+1. Existing code aur Supabase database ka backup rakhein. Render ki current environment settings preserve karein.
+2. Agar v55 schema, including `web_accounts`, pehle se installed hai, Supabase SQL Editor mein **`upgrade_v56.sql`** run karein. Fresh ya incomplete database ke liye **`schema.sql`** run karein. Ismein upgrade pehle se included hai. SQL complete hone ke baad hi naya code deploy karein.
+3. ZIP extract karke `Cuppons-Store-Bot/` ke contents apne project root mein rakhein. `main.py`, `website.py` aur poora `web/assets/` folder ek saath update karein. Existing custom `logos/` folder ko preserve karein.
+4. Render build command `pip install -r requirements.txt` aur start command **`python main.py`** rakhein. Node.js ya frontend build ki zaroorat nahi hai. Python 3.12 recommended hai.
+5. `WEBSITE_ENABLED=1` rakhein. Render ka HTTPS `RENDER_EXTERNAL_URL` ya apna `WEBHOOK_BASE_URL` required hai. Iske bina bot polling mode mein chalega aur website serve nahi hogi. Custom domain ke liye `WEBSITE_URL` set karein.
+6. Deployment ke baad `/health`, `/`, `/w/api/products` aur bot ka **Open Website** button verify karein. Purani browser tab ko reload karein. Checkout ab displayed price aur request reference verify karta hai.
+7. Pehle test settings mein Telegram confirmation, wallet, order history aur UPI webhook delivery verify karein. Live supplier order aur real UPI payment ke liye actual funds lag sakte hain.
 
-## Deploy steps
+## Server settings
 
-### 1. Supabase — run the SQL FIRST
-1. Open your Supabase project → SQL Editor.
-2. Paste the full contents of `schema.sql` and Run.
-   It is safe to re-run — it only adds new columns/tables.
-   This adds the v53 block at the end: `users.source`, `users.source_at`,
-   `users.pending_product_key/qty/at`, and the `funnel_events` table.
+- Required values are `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` (server-side service role) and `CUPPON_API_KEY`. Use the existing provider configuration. Set `ADMIN_IDS` so review alerts reach the intended admins.
+- Set `BOT_NAME`, `SUPPORT_USERNAME`, `MARKUP_PERCENT` and `INR_PER_USD` for your store. The admin's saved settings may override startup defaults. The price in USDT determines the charge. The rupee equivalent uses the current rate.
+- Use a stable random `WEB_SECRET` on Render. Keep tokens and keys in server environment settings. Never put secrets in browser code or the ZIP.
+- Email accounts support optional signup verification. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` to enable it. Without SMTP, signup works without email verification. Password recovery still needs support.
+- Keep one app process for Telegram confirmations, OTPs, throttling and the bot's in-memory state. Restarts clear outstanding confirmations and codes. Wallet and order data remain in Supabase.
+- UPI uses `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `MIN_DEPOSIT_INR`, `MAX_DEPOSIT_INR` and `RAZORPAY_EXPIRY_MIN`. Configure the Razorpay `qr_code.credited` event at `https://YOUR-HOST/ipn/razorpay` for payments that arrive after a browser closes. Polling also checks the payment while the QR is open. Other supported payment methods remain in the Telegram bot.
+- The admin panel and reseller API retain their existing configuration. See `render.yaml` and `README.md`.
 
-### 2. Push to GitHub
-Replace the whole contents of your repo
-(`flicktoon401-alt/Cuppon-s-Store-bot`) with the files in this folder,
-then commit. Example message: `v55: production fixes — real login, checkout, logos, funds`.
+## Order handling
 
-### 3. Render — deploy
-Render auto-deploys from `render.yaml` (service `cuppons-store-bot`,
-`startCommand: python main.py`).
-If nothing starts, go to Render → your service → Manual Deploy →
-Deploy latest commit, then check Events/Logs for errors.
+The cart submits one supplier order per product. A completed line stays purchased if another fails. The site keeps unsent items in the cart. A lost receipt can be looked up by checkout reference before another payment is attempted. The database commits the wallet reservation and order together. A confirmed failure refunds the reservation once. A supplier timeout, ambiguous response, or missing delivery goes to review with funds still reserved.
 
-### 4. Environment variables (Render → Environment)
-Set these in Render — values are NOT in this package:
-- `BOT_TOKEN`, `ADMIN_IDS`, `BOT_NAME`, `SUPPORT_USERNAME`
-- `SUPABASE_URL`, `SUPABASE_KEY` (service_role — server only, never share)
-- `CUPPON_API_KEY`, `CUPPON_API_BASE`
-- `UPI_ID`, `UPI_PAYEE_NAME`, `UPI_WEBHOOK_SECRET`
-- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
-- `CCPAYMENT_APP_ID`, `CCPAYMENT_APP_SECRET`
-- `BINANCE_API_KEY`, `BINANCE_API_SECRET`, `BINANCE_PAY_ID`
-- `ADMIN_WEB_PASSWORD`, `WEB_SECRET`, `SMTP_HOST/USER/PASS/FROM` (optional, email OTP)
-- `WEBSITE_URL` — set to `https://cupponsstore.shop`
-- `WEBHOOK_BASE_URL` / `RENDER_EXTERNAL_URL` — your Render URL (webhook mode)
+Every five minutes the web process checks for website orders stuck in pending for over 15 minutes and flags them for admin review. Check the supplier record using the order reference before reconciling a review. Do not issue a second purchase or refund until you know the outcome. Keep the v56 payment handler running while new website QR payments are pending. Before rollback to v55, reconcile outstanding website orders and QR payments.
 
-No new environment variables were added in this package.
+## Local demo
 
-## Test after deploy (do all of these)
-1. Open the bot → `/start` — it should reply normally.
-2. Open `t.me/TheCupponsStoreBot?start=src_test1` from another account,
-   then send `/sources` in the bot — `src_test1` should appear.
-3. Open `https://cupponsstore.shop/?v=6` (hard-refresh: Ctrl+Shift+R if
-   the old design shows). You should see "Premium plans. Without the
-   premium price.", USDT-first prices, and real brand logos on most cards.
-4. Sign in on the website (Telegram, then email on a second test).
-5. Click "Add funds" in the header → UPI QR should generate; if UPI
-   top-up is off, the sheet must say so instead of showing a dead QR.
-   Crypto & Binance Pay tab must point to the Telegram bot.
-6. Add a cheap product to the cart and check out with the wallet.
-7. Click "Refresh prices" — the button must return to normal and the
-   "Updated …" timestamp must change.
-8. Open a product sheet — the description must show in full, scrollable.
-9. Check the hero at phone width (~360px) and desktop — nothing cut off.
+Use a clean virtual environment. From the extracted project directory run
 
-## Known unconfirmed items (check these yourself)
-- Live Admin Settings still need checking: deposit bonus on/off, deposit
-  offer on/off, referral %, markup %, feed post toggles, force-join on/off,
-  reseller API enabled/disabled and discount/margin.
-- The audit estimated about ₹701 of wallet credits that did not come from
-  deposits — check the source in the admin audit log before treating
-  dashboard profit as true profit.
-- Prices on the website come live from the supplier catalog; the price at
-  checkout is the one that counts.
-- Product names come from the supplier as-is (including typos like
-  "Vedio") — the storefront does not rename them.
+```sh
+python -m pip install -r requirements.txt
+python demo.py
+```
 
-## Rollback
-Redeploy the previous commit from Render (Manual Deploy → pick the earlier
-commit). The new schema objects can stay — they are harmless if unused.
+Open `http://127.0.0.1:3000/`. Create an account with made-up details, for example an address ending in `@example.invalid`. Each demo account starts with 50 test USDT. Products, wallet credits and deliveries are simulated. Restarting the demo clears its in-memory data. Browser carts and saved products stay on the device. This entry point is for local review only.
+
+## Repeatable checks
+
+- Run `python -m unittest discover -s tests -v` for offline API tests.
+- Run `python tests/motion.py` to check the scroll effects, sticky filters, mobile header, back-to-top control and reduced motion.
+- Run `python tests/browser.py` with the demo running, Python Playwright and Chromium installed. Use a fresh demo process if you hit the signup throttle.
+- Run `tests/store.sql` only in an isolated test database after the schema is installed. It checks reservation, refunds, duplicate submissions, wallet linking, payment credit and review handling, then rolls back its test rows.
+
+## Files
+
+- `web/index.html`, `web/assets/store.css`, `shop.js`, `cart.js`, `account.js` and `ui.js` contain the responsive storefront. The app loads its styles, scripts, illustration, fonts and common brand icons locally.
+- `website.py` handles the web routes. `main.py` shares Telegram confirmation, delivery and Razorpay processing with the bot.
+- `upgrade_v56.sql` is the final section of `schema.sql`. It adds database functions and permissions without replacing existing tables.
+- The banner illustration was created for this store with OpenAI image generation. DM Sans, Plus Jakarta Sans, Lucide and Simple Icons license files are in `licenses/`. Product names and marks belong to their respective owners.

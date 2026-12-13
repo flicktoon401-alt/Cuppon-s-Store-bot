@@ -76,7 +76,7 @@ services:
         sync: false
       - key: RAZORPAY_EXPIRY_MIN
         value: "15"
-      # v47 website (served at "/"). Needs a public HTTPS URL (Render gives one). All optional:
+      # v56 website (served at "/"). Needs a public HTTPS URL (Render gives one). All optional:
       - key: WEBSITE_ENABLED
         value: "1"
       - key: WEBSITE_URL            # only if you use a custom domain, e.g. https://shop.yourdomain.com

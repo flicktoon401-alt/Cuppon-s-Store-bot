@@ -1,4 +1,4 @@
-"""v47 website: premium storefront served by the bot's own web server.
+"""v56 website: premium storefront served by the bot's own web server.
 
 Same wallet, same prices, same supplier stock as the Telegram bot.
   /                     the website (web/index.html)
@@ -10,6 +10,7 @@ Login:  email first (existing -> password, new -> name + password, optional emai
         |  (legacy) Telegram Login Widget / Mini App initData still verified
 Wallet: email accounts get a private wallet row in `users` with a NEGATIVE id (-web_accounts.id). Linking Telegram moves it.
 """
+
 import asyncio
 import base64
 import hashlib
@@ -30,6 +31,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl
+from weakref import WeakValueDictionary
 
 import httpx
 from aiohttp import web
@@ -43,20 +45,40 @@ from fmt import RATE
 log = logging.getLogger("website")
 SIX = Decimal("0.000001")
 INDEX = Path(__file__).parent / "web" / "index.html"
+ASSETS = INDEX.parent / "assets"
 SESSION_DAYS = 30
-ctx = SimpleNamespace(db=None, supplier=None, get_products=None, markup=None, qty_limit=None, item_text=None, notify_admins=None,
-                      is_admin=lambda uid: False, bot=None, feed_purchase=None, rzp=None, rzp_enabled=lambda: False,
-                      rzp_verify=None, deliver=None, spawn=None)
-_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+_hash_slots = asyncio.Semaphore(3)
+_logo_slots = asyncio.Semaphore(6)
+_next_sweep = 0.0
+ctx = SimpleNamespace(
+    db=None,
+    supplier=None,
+    get_products=None,
+    markup=None,
+    qty_limit=None,
+    item_text=None,
+    notify_admins=None,
+    is_admin=lambda uid: False,
+    bot=None,
+    feed_purchase=None,
+    rzp=None,
+    rzp_enabled=lambda: False,
+    rzp_verify=None,
+    deliver=None,
+    spawn=None,
+)
+_locks = WeakValueDictionary()
 _hits: dict[str, deque] = defaultdict(deque)
-_pending: dict[str, dict] = {}          # email -> signup waiting for its OTP code
-_tgl: dict[str, dict] = {}              # one-time Telegram login links: token -> {exp, mode, acc, state, u}
-_logo_cache: dict[str, tuple] = {}      # logo id -> (expires, bytes|None, content_type)
+_pending: dict[str, dict] = {}  # email -> signup waiting for its OTP code
+_tgl: dict[str, dict] = {}  # one-time Telegram login links: token -> {exp, mode, acc, state, u}
+_logo_cache: dict[str, tuple] = {}  # logo id -> (expires, bytes|None, content_type)
 _meta = {"username": None, "http": None}
 
 
 def enabled() -> bool:
-    return os.getenv("WEBSITE_ENABLED", "1").strip() not in ("0", "false", "False", "off") and bool(INDEX.exists())
+    return os.getenv("WEBSITE_ENABLED", "1").strip() not in ("0", "false", "False", "off") and bool(
+        INDEX.exists()
+    )
 
 
 def site_url() -> str:
@@ -72,11 +94,22 @@ class WErr(Exception):
 
 # ───────────────────────── small helpers ─────────────────────────
 def _ip(request) -> str:
-    return (request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote or "?")
+    return request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote or "?"
 
 
 def _limit(key: str, n: int, per: int):
-    now, q = time.time(), _hits[key]
+    global _next_sweep
+    now = time.time()
+    if now >= _next_sweep:
+        for k in [k for k, v in _hits.items() if not v or v[-1] < now - 600]:
+            _hits.pop(k, None)
+        for pool in (_pending, _tgl):
+            for k in [k for k, v in pool.items() if v["exp"] < now]:
+                pool.pop(k, None)
+        _next_sweep = now + 60
+    if len(_hits) >= 50000 and key not in _hits:
+        raise WErr(429, "Store is busy. Try again shortly.")
+    q = _hits[key]
     while q and q[0] < now - per:
         q.popleft()
     if len(q) >= n:
@@ -85,7 +118,9 @@ def _limit(key: str, n: int, per: int):
 
 
 def _secret() -> bytes:
-    return (os.getenv("WEB_SECRET", "").strip() or hashlib.sha256(("web|" + C.BOT_TOKEN).encode()).hexdigest()).encode()
+    return (
+        os.getenv("WEB_SECRET", "").strip() or hashlib.sha256(("web|" + C.BOT_TOKEN).encode()).hexdigest()
+    ).encode()
 
 
 def _sign(payload: dict) -> str:
@@ -110,11 +145,30 @@ def _json(data: dict, status: int = 200) -> web.Response:
 
 
 async def _body(request) -> dict:
+    if request.content_type != "application/json":
+        raise WErr(415, "Send a JSON request.")
     try:
         d = await request.json()
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    except (ValueError, UnicodeError, RecursionError):
+        raise WErr(400, "Invalid JSON.")
+    if not isinstance(d, dict):
+        raise WErr(400, "Expected a JSON object.")
+    return d
+
+
+async def _rpc(name, **params):
+    try:
+        return await ctx.db._req("POST", "/rpc/web_" + name, body=params)
+    except DBError as exc:
+        for reason, message in {
+            "link_conflict": "This Telegram account is already linked.",
+            "order_in_progress": "Wait for outstanding orders to finish before linking.",
+            "wallet_changed": "Your account changed. Refresh and try again.",
+            "ref_conflict": "This checkout reference belongs to another order.",
+        }.items():
+            if reason in str(exc):
+                raise WErr(409, message) from exc
+        raise
 
 
 def _inr(usd) -> Decimal:
@@ -132,14 +186,14 @@ def _num(d) -> float:
 # ───────────────────────── passwords / email ─────────────────────────
 def _hash_pw(pw: str) -> str:
     salt = os.urandom(16)
-    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
     return f"s1${salt.hex()}${h.hex()}"
 
 
 def _check_pw(pw: str, stored: str) -> bool:
     try:
         _v, salt, h = stored.split("$")
-        calc = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1, dklen=32)
+        calc = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1, dklen=32)
         return hmac.compare_digest(calc.hex(), h)
     except Exception:
         return False
@@ -176,14 +230,14 @@ def _email(v) -> str:
 
 
 def _pw(v) -> str:
-    p = str(v or "")
+    p = v if isinstance(v, str) else ""
     if len(p) < 8 or len(p) > 72:
         raise WErr(422, "Password must be 8 to 72 characters.")
     return p
 
 
 def _name(v) -> str:
-    n = re.sub(r"\s+", " ", str(v or "")).strip()[:40]
+    n = re.sub(r"\s+", " ", v if isinstance(v, str) else "").strip()[:40]
     if not n:
         raise WErr(422, "Enter your name.")
     return n
@@ -197,24 +251,21 @@ async def _find_acc(email: str):
 
 async def _make_acc(email: str, name: str, pass_hash: str) -> dict:
     try:
-        rows = await ctx.db._req("POST", "/web_accounts", body={"email": email, "name": name, "pass_hash": pass_hash}, prefer="return=representation")
+        aid = await _rpc("create_account", p_email=email, p_name=name, p_hash=pass_hash)
     except DBError as e:
         if "23505" in str(e):
             raise WErr(409, "An account with this email already exists. Sign in instead.")
         raise
-    acc = rows[0]
-    uid = -int(acc["id"])
-    await ctx.db.upsert_user(uid, None, name)
-    await ctx.db._req("PATCH", "/web_accounts", params={"id": f"eq.{acc['id']}"}, body={"tg_id": uid})
-    acc["tg_id"] = uid
-    return acc
+    return {"id": aid, "tg_id": -aid}
 
 
 def _session(request, kind: str, ident: int, data: dict | None = None) -> web.Response:
     resp = _json({"ok": True, **(data or {})})
     https = request.headers.get("X-Forwarded-Proto", request.scheme) == "https"
     tok = _sign({"k": kind, "i": ident, "e": int(time.time()) + SESSION_DAYS * 86400})
-    resp.set_cookie("cs", tok, max_age=SESSION_DAYS * 86400, httponly=True, samesite="Lax", secure=https, path="/")
+    resp.set_cookie(
+        "cs", tok, max_age=SESSION_DAYS * 86400, httponly=True, samesite="Lax", secure=https, path="/"
+    )
     return resp
 
 
@@ -241,15 +292,22 @@ async def _me(request, required: bool = True):
 def _me_json(me: dict) -> dict:
     u, acc = me["user"], me["acc"]
     bal = Decimal(str(u.get("balance") or 0))
-    return {"name": (acc or {}).get("name") or u.get("first_name") or u.get("username") or "Customer", "email": (acc or {}).get("email"),
-            "telegram": me["uid"] > 0, "username": u.get("username"), "id": me["uid"],
-            "balance_usd": _num(bal), "balance_inr": _num(_inr_floor(bal)), "spent_usd": _num(u.get("total_spent") or 0)}
+    return {
+        "name": (acc or {}).get("name") or u.get("first_name") or u.get("username") or "Customer",
+        "email": (acc or {}).get("email"),
+        "telegram": me["uid"] > 0,
+        "username": u.get("username"),
+        "id": me["uid"],
+        "balance_usd": _num(bal),
+        "balance_inr": _num(_inr_floor(bal)),
+        "spent_usd": _num(u.get("total_spent") or 0),
+    }
 
 
 # ───────────────────────── Telegram verification ─────────────────────────
 def _tg_fresh(auth_date) -> bool:
     try:
-        return time.time() - int(auth_date) < 86400
+        return -60 <= time.time() - int(auth_date) < 86400
     except Exception:
         return False
 
@@ -274,7 +332,11 @@ def verify_webapp(init_data: str) -> dict | None:
     h = pairs.pop("hash", "")
     s = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
     key = hmac.new(b"WebAppData", C.BOT_TOKEN.encode(), hashlib.sha256).digest()
-    if not h or not hmac.compare_digest(hmac.new(key, s.encode(), hashlib.sha256).hexdigest(), h) or not _tg_fresh(pairs.get("auth_date")):
+    if (
+        not h
+        or not hmac.compare_digest(hmac.new(key, s.encode(), hashlib.sha256).hexdigest(), h)
+        or not _tg_fresh(pairs.get("auth_date"))
+    ):
         return None
     try:
         u = json.loads(pairs["user"])
@@ -294,28 +356,75 @@ async def _tg_user(u: dict) -> dict:
 def _pub(p: dict) -> dict:
     unit = ctx.markup(p["price"], p["key"])
     raw = p.get("raw") or {}
-    desc = next((str(raw[k]).strip()[:220] for k in ("description", "short_description", "desc") if isinstance(raw.get(k), str) and raw[k].strip()), "")
-    return {"key": p["key"], "id": T.pkh(p["key"]), "name": T.nice(p["name"]), "category": T.category_of(p), "desc": desc,
-            "usd": _num(unit), "inr": _num(_inr(unit)), "stock": max(int(p["stock"]), 0), "max": int(ctx.qty_limit(p))}
+    desc = next(
+        (
+            str(raw[k]).strip()[:2000]
+            for k in ("description", "short_description", "desc")
+            if isinstance(raw.get(k), str) and raw[k].strip()
+        ),
+        "",
+    )
+    category = T.category_of(p)
+    category = {"ai tools": "AI Tools", "vpn": "VPN"}.get(category.lower(), category)
+    name = re.sub(r"[\s_]+", " ", str(p.get("name") or p["key"])).strip()[:240]
+    if name.islower():
+        name = name.title()
+    return {
+        "key": p["key"],
+        "id": T.pkh(p["key"]),
+        "name": name or str(p["key"]),
+        "category": category,
+        "desc": desc,
+        "brand": T.simpleicons_slug(p),
+        "custom_logo": T.logo_src(p) is not None,
+        "usd": _num(unit),
+        "inr": _num(_inr(unit)),
+        "stock": max(int(p["stock"]), 0),
+        "max": int(ctx.qty_limit(p)),
+    }
 
 
 async def h_config(request):
-    if _meta["username"] is None:
-        with suppress(Exception):
-            _meta["username"] = (await ctx.bot.get_me()).username or ""
-    me = await _me(request, required=False)
-    return _json({"ok": True, "name": C.BOT_NAME, "bot": _meta["username"] or "", "support": C.SUPPORT_USERNAME, "channel": C.JOIN_LINK,
-                  "rate": _num(RATE["inr"]), "topup": bool(ctx.rzp_enabled()), "min_inr": _num(C.MIN_DEPOSIT_INR), "max_inr": _num(C.MAX_DEPOSIT_INR),
-                  "otp": smtp_ready(), "maintenance": bool(C.MAINTENANCE), "me": _me_json(me) if me else None})
+    bot, me = await asyncio.gather(_bot_username(), _me(request, required=False))
+    return _json(
+        {
+            "ok": True,
+            "demo": getattr(ctx, "demo", False),
+            "name": C.BOT_NAME,
+            "bot": bot,
+            "support": C.SUPPORT_USERNAME,
+            "channel": C.JOIN_LINK,
+            "rate": _num(RATE["inr"]),
+            "topup": bool(ctx.rzp_enabled()),
+            "min_inr": _num(C.MIN_DEPOSIT_INR),
+            "max_inr": _num(C.MAX_DEPOSIT_INR),
+            "otp": smtp_ready(),
+            "maintenance": bool(C.MAINTENANCE and not (me and ctx.is_admin(me["uid"]))),
+            "me": _me_json(me) if me else None,
+        }
+    )
+
+
+_refresh_lock = asyncio.Lock()
 
 
 async def h_products(request):
     try:
-        prods = await ctx.get_products()
+        if request.query.get("refresh") == "1":
+            # Collapse simultaneous refresh clicks into one supplier request.
+            async with _refresh_lock:
+                force = time.monotonic() - _meta.get("last_refresh", -10) >= 5
+                prods = await ctx.get_products(force=force)
+                _meta["last_refresh"] = time.monotonic() if force else _meta["last_refresh"]
+        else:
+            prods = await ctx.get_products()
     except Exception:
         raise WErr(503, "The catalog is temporarily unavailable. Please try again shortly.")
-    items = sorted((_pub(p) for p in prods.values()), key=lambda x: (x["stock"] <= 0, x["category"].lower(), x["name"].lower()))
-    resp = _json({"ok": True, "products": items})
+    items = sorted(
+        (_pub(p) for p in prods.values()),
+        key=lambda x: (x["stock"] <= 0, x["category"].lower(), x["name"].lower()),
+    )
+    resp = _json({"ok": True, "products": items, "rate": _num(RATE["inr"])})
     resp.enable_compression()
     return resp
 
@@ -327,7 +436,14 @@ async def _http() -> httpx.AsyncClient:
     return _meta["http"]
 
 
-_CT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
+_CT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
 
 
 async def _tg_file(file_id: str):
@@ -336,7 +452,7 @@ async def _tg_file(file_id: str):
     return buf.read(), _CT.get(Path(f.file_path or "").suffix.lower(), "image/jpeg")
 
 
-async def _fetch_logo(p: dict):
+async def _logo_source(p: dict):
     src = T.logo_src(p)
     try:
         if src is not None:
@@ -352,6 +468,19 @@ async def _fetch_logo(p: dict):
                 return await _tg_file(src)
     except Exception:
         log.warning("logo source failed for %s", p.get("key"), exc_info=True)
+    # Last-resort real logo: Simple Icons CDN, keyed by a brand word in the
+    # product NAME only (theme.simpleicons_slug). No supplier image, admin
+    # photo or emoji mapping exists for most products, which is why /w/logo
+    # used to 404 for ~73 of 81 products and the page fell back to monograms.
+    slug = T.simpleicons_slug(p)
+    if slug:
+        try:
+            r = await (await _http()).get(f"https://cdn.simpleicons.org/{slug}")
+            ct = r.headers.get("content-type", "").split(";")[0]
+            if r.status_code == 200 and ct.startswith("image/") and len(r.content) < 3_000_000:
+                return r.content, ct
+        except Exception:
+            log.warning("simpleicons logo failed for %s", p.get("key"), exc_info=True)
     bid = T.brand_id(p)
     if bid:
         try:
@@ -372,13 +501,26 @@ async def h_logo(request):
         p = next((x for x in prods.values() if T.pkh(x["key"]) == h), None)
         if not p:
             raise web.HTTPNotFound()
-        got = await _fetch_logo(p)
-        if len(_logo_cache) > 400:
+        async with _logo_slots:
+            got = await _logo_source(p)
+        if len(_logo_cache) >= 400 or sum(len(row[1] or b"") for row in _logo_cache.values()) > 24_000_000:
             _logo_cache.clear()
-        hit = _logo_cache[h] = (time.time() + (6 * 3600 if got else 600), got[0] if got else None, got[1] if got else "")
+        hit = _logo_cache[h] = (
+            time.time() + (6 * 3600 if got else 600),
+            got[0] if got else None,
+            got[1] if got else "",
+        )
     if not hit[1]:
         raise web.HTTPNotFound()
-    return web.Response(body=hit[1], content_type=hit[2], headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"})
+    return web.Response(
+        body=hit[1],
+        content_type=hit[2],
+        headers={
+            "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ───────────────────────── auth endpoints ─────────────────────────
@@ -388,12 +530,24 @@ async def h_signup(request):
     email, name, pw = _email(b.get("email")), _name(b.get("name")), _pw(b.get("password"))
     if await _find_acc(email):
         raise WErr(409, "An account with this email already exists. Sign in instead.")
-    ph = await asyncio.to_thread(_hash_pw, pw)
+    async with _hash_slots:
+        ph = await asyncio.to_thread(_hash_pw, pw)
     if smtp_ready():
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        _pending[email] = {"name": name, "ph": ph, "code": hashlib.sha256(code.encode()).hexdigest(), "exp": time.time() + 600, "tries": 0}
+        code = f"{secrets.randbelow(10**6):06d}"
+        _pending[email] = {
+            "name": name,
+            "ph": ph,
+            "code": hashlib.sha256(code.encode()).hexdigest(),
+            "exp": time.time() + 600,
+            "tries": 0,
+        }
         try:
-            await asyncio.to_thread(_send_mail, email, f"{C.BOT_NAME}: your verification code", f"Your {C.BOT_NAME} verification code is {code}\nIt is valid for 10 minutes. If this was not you, ignore this email.")
+            await asyncio.to_thread(
+                _send_mail,
+                email,
+                f"{C.BOT_NAME}: your verification code",
+                f"Your {C.BOT_NAME} verification code is {code}\nIt is valid for 10 minutes. If this was not you, ignore this email.",
+            )
         except Exception:
             log.exception("OTP email failed")
             _pending.pop(email, None)
@@ -414,7 +568,9 @@ async def h_verify(request):
     if pend["tries"] > 5:
         _pending.pop(email, None)
         raise WErr(429, "Too many wrong codes. Create your account again.")
-    if not hmac.compare_digest(pend["code"], hashlib.sha256(str(b.get("code", "")).strip().encode()).hexdigest()):
+    if not hmac.compare_digest(
+        pend["code"], hashlib.sha256(str(b.get("code", "")).strip().encode()).hexdigest()
+    ):
         raise WErr(422, "That code is not correct.")
     _pending.pop(email, None)
     acc = await _make_acc(email, pend["name"], pend["ph"])
@@ -428,7 +584,8 @@ async def h_login(request):
     _limit(f"li:{ip}", 12, 600)
     _limit(f"le:{email}", 8, 600)
     acc = await _find_acc(email)
-    ok = bool(acc) and await asyncio.to_thread(_check_pw, str(b.get("password") or ""), acc["pass_hash"])
+    async with _hash_slots:
+        ok = bool(acc) and await asyncio.to_thread(_check_pw, str(b.get("password") or ""), acc["pass_hash"])
     if not ok:
         raise WErr(401, "Wrong email or password.")
     u = await ctx.db.get_user(acc["tg_id"])
@@ -440,6 +597,8 @@ async def h_login(request):
 async def h_tg_login(request):
     _limit(f"tg:{_ip(request)}", 20, 600)
     b = await _body(request)
+    if not isinstance(b.get("user", {}), dict) or not isinstance(b.get("init_data", ""), str):
+        raise WErr(422, "Invalid Telegram data.")
     u = verify_webapp(b["init_data"]) if b.get("init_data") else verify_widget(b.get("user") or {})
     if not u:
         raise WErr(401, "Telegram login could not be verified. Please try again.")
@@ -453,25 +612,15 @@ async def _do_link(me: dict, u: dict):
         raise WErr(400, "Your session is already a Telegram account.")
     if me["uid"] > 0:
         raise WErr(409, "Telegram is already connected.")
-    taken = await ctx.db._req("GET", "/web_accounts", params={"tg_id": f"eq.{u['id']}", "limit": 1})
-    if taken:
-        raise WErr(409, "That Telegram account is already linked to another email.")
     await _tg_user(u)
-    old, new = me["uid"], u["id"]
-    bal, spent = Decimal(str(me["user"].get("balance") or 0)), Decimal(str(me["user"].get("total_spent") or 0))
-    async with _locks[old]:
-        if bal > 0:
-            await ctx.db.adjust_balance(old, -bal)
-            await ctx.db.adjust_balance(new, bal, spent)
-        for table in ("orders", "deposits"):
-            await ctx.db._req("PATCH", f"/{table}", params={"tg_id": f"eq.{old}"}, body={"tg_id": new})
-        await ctx.db._req("PATCH", "/web_accounts", params={"id": f"eq.{me['acc']['id']}"}, body={"tg_id": new})
-    log.info("web account %s linked to telegram %s (moved $%s)", me["acc"]["id"], new, bal)
+    await _rpc("link_wallet", p_account=me["acc"]["id"], p_telegram=u["id"])
 
 
 async def h_link_tg(request):
     me = await _me(request)
     b = await _body(request)
+    if not isinstance(b.get("user", {}), dict) or not isinstance(b.get("init_data", ""), str):
+        raise WErr(422, "Invalid Telegram data.")
     u = verify_webapp(b["init_data"]) if b.get("init_data") else verify_widget(b.get("user") or {})
     if not u:
         raise WErr(401, "Telegram login could not be verified. Please try again.")
@@ -489,9 +638,11 @@ async def h_auth_check(request):
 
 
 async def _bot_username() -> str:
+    if getattr(ctx, "demo", False):
+        return ""
     if not _meta["username"]:
         with suppress(Exception):
-            _meta["username"] = (await ctx.bot.get_me()).username or ""
+            _meta["username"] = (await asyncio.wait_for(ctx.bot.get_me(), 3)).username or ""
     return _meta["username"] or ""
 
 
@@ -514,7 +665,15 @@ async def h_tg_start(request):
         raise WErr(429, "Too many sign-in requests. Please try again in a minute.")
     tok = secrets.token_hex(12)
     _tgl[tok] = {"exp": now + 300, "mode": mode, "acc": acc_id, "state": "wait", "u": None}
-    return _json({"ok": True, "token": tok, "url": f"https://t.me/{bot}?start=wl_{tok}", "app": f"tg://resolve?domain={bot}&start=wl_{tok}", "expires_in": 300})
+    return _json(
+        {
+            "ok": True,
+            "token": tok,
+            "url": f"https://t.me/{bot}?start=wl_{tok}",
+            "app": f"tg://resolve?domain={bot}&start=wl_{tok}",
+            "expires_in": 300,
+        }
+    )
 
 
 def tg_peek(token: str):
@@ -573,162 +732,341 @@ async def h_me(request):
 # ───────────────────────── orders / purchase ─────────────────────────
 def _order_json(row: dict) -> dict:
     st = {"completed": "completed", "failed": "failed"}.get(row.get("status"), "processing")
-    paid = row["charged"] if (st == "completed" and row.get("charged") is not None) else (row.get("held") or 0)
-    out = {"order_id": row["order_id"], "name": T.nice(row.get("product_name") or row.get("product_key") or ""), "key": row.get("product_key"),
-           "id": T.pkh(row.get("product_key") or ""), "quantity": int(row.get("quantity") or 0), "status": st,
-           "usd": _num(paid), "inr": _num(_inr(paid)), "created_at": row.get("created_at")}
-    if st == "completed":
+    paid = row.get("charged") if st == "completed" else row.get("held")
+    paid = 0 if st == "failed" else (paid or 0)
+    out = {
+        "order_id": row["order_id"],
+        "name": T.nice(row.get("product_name") or row.get("product_key") or ""),
+        "key": row.get("product_key"),
+        "id": T.pkh(row.get("product_key") or ""),
+        "quantity": int(row.get("quantity") or 0),
+        "status": st,
+        "usd": _num(paid),
+        "inr": _num(_inr(paid)),
+        "created_at": row.get("created_at"),
+    }
+    if st == "completed" and "items" in row:
         out["items"] = [ctx.item_text(i) for i in (row.get("items") or [])]
     return out
 
 
 async def h_orders(request):
     me = await _me(request)
-    rows = await ctx.db.list_orders(me["uid"], 40, 0)
-    return _json({"ok": True, "orders": [_order_json(r) for r in rows]})
+    try:
+        offset = int(request.query.get("offset", 0))
+        if not 0 <= offset <= 1_000_000:
+            raise ValueError
+    except ValueError:
+        raise WErr(422, "Invalid page.")
+    rows = await ctx.db.list_orders(me["uid"], 21, offset)
+    return _json({"ok": True, "orders": [_order_json(r) for r in rows[:20]], "more": len(rows) > 20})
+
+
+async def h_order(request):
+    me = await _me(request)
+    order_id = request.match_info["order_id"]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", order_id):
+        raise WErr(404, "Order not found.")
+    rows = await ctx.db._req(
+        "GET", "/orders", params={"tg_id": f"eq.{me['uid']}", "order_id": f"eq.{order_id}", "limit": 1}
+    )
+    if not rows:
+        raise WErr(404, "Order not found.")
+    return _json({"ok": True, "order": _order_json(rows[0])})
+
+
+async def h_checkout_status(request):
+    """Recover a lost response without reserving another payment or requiring more funds."""
+    me = await _me(request)
+    uid = me["uid"]
+    ref = request.match_info["ref"]
+    if not re.fullmatch(r"[a-f0-9]{32}", ref):
+        raise WErr(422, "Invalid checkout reference.")
+    rows = await ctx.db._req(
+        "GET",
+        "/orders",
+        params={
+            "tg_id": f"eq.{uid}",
+            "idem_key": f"eq.web-{uid}-{ref}",
+            "select": "order_id,product_key,quantity,status",
+            "limit": 1,
+        },
+    )
+    if not rows:
+        return _json({"ok": True, "order": None})
+    row = rows[0]
+    return _json(
+        {"ok": True, "order": {key: row[key] for key in ("order_id", "product_key", "quantity", "status")}}
+    )
+
+
+async def h_deposits(request):
+    me = await _me(request)
+    rows = await ctx.db._req(
+        "GET",
+        "/deposits",
+        params={
+            "tg_id": f"eq.{me['uid']}",
+            "order": "created_at.desc",
+            "limit": 10,
+            "select": "payment_ref,amount,credited,status,created_at,method,inr_amount,invoice_url,expires_at",
+        },
+    )
+    history = []
+    for row in rows:
+        d = {
+            "ref": row["payment_ref"],
+            "usd": _num(row["amount"]),
+            "created_at": row["created_at"],
+            "status": "paid" if row["credited"] else row["status"],
+            "method": row["method"],
+        }
+        if d["method"] == "razorpay" and d["status"] == "waiting" and row.get("expires_at"):
+            left = int(
+                datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")).timestamp() - time.time()
+            )
+            if left > 0 and row.get("invoice_url"):
+                d.update(image=row["invoice_url"], inr=_num(row["inr_amount"]), expires_in=left)
+            elif left <= 0:
+                d["status"] = "expired"
+        history.append(d)
+    return _json({"ok": True, "deposits": history})
+
+
+async def _receipt(uid, row, balance=None):
+    if row["status"] == "failed":
+        raise WErr(409, "This order was refunded. Check the updated stock and try again.", refunded=True)
+    if balance is None:
+        balance = (await ctx.db.get_user(uid))["balance"]
+    return _json(
+        {
+            "ok": True,
+            "order": _order_json(row),
+            "balance_usd": _num(balance),
+            "balance_inr": _num(_inr_floor(balance)),
+        },
+        200 if row["status"] == "completed" else 202,
+    )
 
 
 async def h_buy(request):
     me = await _me(request)
     uid = me["uid"]
-    if C.MAINTENANCE and not ctx.is_admin(uid):
-        raise WErr(503, "The store is under maintenance. Please try again soon.")
     _limit(f"buy:{uid}", 20, 60)
     b = await _body(request)
-    key, qty, ref = b.get("product"), b.get("quantity", 1), str(b.get("ref") or uuid.uuid4().hex)
-    if not isinstance(key, str) or isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+    key, qty, ref = b.get("product"), b.get("quantity", 1), b.get("ref")
+    if not isinstance(key, str) or not key or type(qty) is not int or qty < 1:
         raise WErr(422, "Invalid product or quantity.")
-    if not re.fullmatch(r"[A-Za-z0-9_.:\-]{1,64}", ref):
-        raise WErr(422, "Invalid request reference.")
+    if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", ref):
+        raise WErr(422, "A checkout reference is required.")
+    if str(b.get("wallet_id", uid)) != str(uid):
+        raise WErr(409, "Your account changed. Refresh and check your orders.")
     idem = f"web-{uid}-{ref}"
-    old = await ctx.db._req("GET", "/orders", params={"idem_key": f"eq.{idem}"})
-    if old:  # a retry of the same request: same answer, nothing is charged twice
-        return _json({"ok": True, "order": _order_json(old[0]), "balance_usd": _num((await ctx.db.get_user(uid))["balance"])})
-    lock = _locks[uid]
-    if lock.locked():
-        raise WErr(429, "Your previous order is still processing. Please wait a moment.")
+    lock = _locks.setdefault(uid, asyncio.Lock())
     async with lock:
-        return await _buy_locked(me, key, qty, idem)
+        old = await ctx.db._req("GET", "/orders", params={"idem_key": f"eq.{idem}"})
+        if old:
+            if (old[0]["tg_id"], old[0]["product_key"], old[0]["quantity"]) != (uid, key, qty):
+                raise WErr(409, "This checkout reference belongs to a different order.")
+            return await _receipt(uid, old[0])
+        if C.MAINTENANCE and not ctx.is_admin(uid):
+            raise WErr(503, "The store is under maintenance. Please try again soon.")
+        return await _buy_locked(me, key, qty, idem, b.get("unit_usd"))
 
 
-async def _buy_locked(me: dict, key: str, qty: int, idem: str):
+async def _flag_order(row, reason):
+    oid = row["order_id"]
+    result = None
+    with suppress(Exception):
+        result = await _rpc("finish_order", p_id=oid, p_status="review", p_error=reason)
+    if result and result["order"]["status"] != "review":
+        return await _receipt(row["tg_id"], result["order"])
+    with suppress(Exception):
+        await ctx.notify_admins(
+            ctx.bot,
+            f"Website order needs review: <code>{oid}</code>\n"
+            f"User {row['tg_id']} · held {row['held']} USDT\n"
+            f"Supplier reference <code>{row['idem_key']}</code>. Check before settling.",
+        )
+    return await _receipt(row["tg_id"], row)
+
+
+async def _buy_locked(me, key, qty, idem, quoted):
     uid, user = me["uid"], me["user"]
     try:
         p = (await ctx.get_products(force=True)).get(key)
     except Exception:
         raise WErr(503, "The catalog is temporarily unavailable. Please try again shortly.")
-    if not p:
-        raise WErr(404, "This product is no longer available.")
-    if p["stock"] <= 0:
-        raise WErr(409, "This product is out of stock.")
-    if qty > ctx.qty_limit(p):
-        raise WErr(409, f"Only {ctx.qty_limit(p)} available per order right now.")
+    if not p or p["stock"] <= 0 or qty > ctx.qty_limit(p):
+        raise WErr(409, "Stock changed. Review the quantity in your cart.", refresh=True)
+    unit = ctx.markup(p["price"], key)
+    if (
+        unit <= 0
+        or not isinstance(quoted, (str, int, float))
+        or not re.fullmatch(r"\d{1,12}(?:\.\d{1,6})?", str(quoted))
+        or Decimal(str(quoted)) != unit
+    ):
+        raise WErr(409, "The price changed. Review the updated cart before paying.", refresh=True)
     held = ctx.markup(p["price"] * qty, key)
+    oid = f"WB{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
     try:
-        await ctx.db.adjust_balance(uid, -held)
+        reservation = await _rpc(
+            "reserve_order",
+            p_uid=uid,
+            p_id=oid,
+            p_idem=idem,
+            p_key=key,
+            p_name=p["name"],
+            p_qty=qty,
+            p_held=held,
+        )
     except DBError as e:
         if "insufficient_balance" in str(e):
             bal = (await ctx.db.get_user(uid) or {}).get("balance") or 0
-            raise WErr(402, "Not enough wallet balance. Add funds to continue.", need_usd=_num(held), balance_usd=_num(bal), need_inr=_num(_inr(held)))
-        log.exception("web hold failed")
-        raise WErr(500, "Could not reserve the amount. Nothing was charged.")
-    order_id = f"WB{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:8].upper()}"
+            raise WErr(
+                402,
+                "Not enough wallet balance. Add funds to continue.",
+                need_usd=_num(held),
+                balance_usd=_num(bal),
+                need_inr=_num(_inr(held)),
+            )
+        raise
+    row = reservation["order"]
+    if not reservation["created"]:
+        return await _receipt(uid, row)
     try:
-        await ctx.db.create_order({"order_id": order_id, "tg_id": uid, "product_key": key, "product_name": p["name"], "quantity": qty,
-                                   "held": held, "idem_key": idem, "status": "pending"})
-    except Exception:
-        log.exception("web create_order failed")
-        await ctx.db.adjust_balance(uid, held)
-        raise WErr(500, "Could not create the order. Nothing was charged.")
-    try:
-        res = await ctx.supplier.purchase(key, qty, idem)
+        result = await ctx.supplier.purchase(key, qty, idem)
+        order = result["order"]
+        items, cost = order["items"], Decimal(str(order["total_usdt"]))
+        if not isinstance(items, list) or not items or not cost.is_finite() or cost < 0:
+            raise ValueError("Incomplete delivery")
+        charged = min(ctx.markup(cost, key), held)
     except APIError as e:
-        await ctx.db.adjust_balance(uid, held)
-        await ctx.db.update_order(order_id, {"status": "failed", "error": f"{e.status}:{e.code}"})
-        if e.status in (401, 402, 0) or e.status >= 500:
-            await ctx.notify_admins(ctx.bot, f"<b>Website: supplier problem</b>\nHTTP {e.status} <code>{e.code}</code>\nOrder {order_id} was refunded to user {uid}.")
-        raise WErr(409 if e.status == 409 else 503, "Stock changed or the supplier is busy. Nothing was charged. Please try again.")
-    except Exception as e:  # uncertain result: never refund blindly
-        log.exception("web purchase uncertain")
-        await ctx.db.update_order(order_id, {"status": "review", "error": repr(e)[:300]})
-        await ctx.notify_admins(ctx.bot, f"<b>Website order needs manual review</b>\n<code>{order_id}</code>\nUser <code>{uid}</code> · held ${held}\nIdempotency key <code>{idem}</code>\nCheck the supplier panel, then fix the balance manually.")
-        return _json({"ok": True, "order": {"order_id": order_id, "name": T.nice(p["name"]), "quantity": qty, "status": "processing", "usd": _num(held), "inr": _num(_inr(held))}}, 202)
-    o = res["order"]
-    items, cost = o.get("items", []), Decimal(str(o["total_usdt"]))
-    charged = min(ctx.markup(cost, key), held)
-    now_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        await ctx.db.update_order(order_id, {"status": "completed", "items": items, "cost_usdt": cost, "charged": charged,
-                                             "api_order_id": o.get("order_id"), "completed_at": now_iso})
+        if e.status >= 500 or 0 < e.status < 400 or e.status == 408:
+            return await _flag_order(row, f"Supplier HTTP {e.status}")
+        try:
+            await _rpc("finish_order", p_id=oid, p_status="failed", p_error=f"Supplier HTTP {e.status}")
+        except Exception:
+            return await _flag_order(row, "Refund not confirmed")
+        if e.status in (0, 401, 402):
+            with suppress(Exception):
+                await ctx.notify_admins(ctx.bot, f"Website supplier error {e.status}. Order {oid} refunded.")
+        raise WErr(
+            409, "The supplier declined this order. The reservation was refunded.", refunded=True, refresh=True
+        )
     except Exception:
-        log.exception("web update_order failed after success")
-        await ctx.notify_admins(ctx.bot, f"Website: DB update failed after supplier success. Order {order_id}, supplier order {o.get('order_id')}")
-    new_bal = None
+        return await _flag_order(row, "Unconfirmed supplier response")
     try:
-        new_bal = await ctx.db.adjust_balance(uid, held - charged, charged)
+        finished = await _rpc(
+            "finish_order",
+            p_id=oid,
+            p_status="completed",
+            p_items=items,
+            p_cost=cost,
+            p_charge=charged,
+            p_supplier=order.get("order_id"),
+        )
     except Exception:
-        log.exception("web settle failed")
-        await ctx.notify_admins(ctx.bot, f"Website: settlement failed for {order_id} (user {uid}, refund ${held - charged}, charge ${charged}).")
+        return await _flag_order(
+            row, f"Settlement not confirmed for supplier order {str(order.get('order_id'))[:80]}"
+        )
+    if not finished["changed"]:
+        return await _receipt(uid, finished["order"])
+
     ref_id = user.get("referred_by")
-    if ref_id and new_bal is not None:
+    if ref_id:
         com = ((charged - cost) * C.REFERRAL_PERCENT / 100).quantize(SIX, rounding=ROUND_DOWN)
         if com > 0:
             with suppress(Exception):
                 await ctx.db.add_referral(ref_id, com)
-                await ctx.bot.send_message(ref_id, f"Referral bonus: +${com.normalize():f} added to your wallet.")
+                await ctx.bot.send_message(
+                    ref_id, f"Referral bonus: +${com.normalize():f} added to your wallet."
+                )
     name = user.get("first_name") or user.get("username") or "User"
     ctx.spawn(ctx.feed_purchase(name, p, qty, charged))
-    if uid > 0:  # Telegram-linked: the bot also sends the delivery to the chat
+    if uid > 0:
+
         async def _tg():
             with suppress(Exception):
-                await ctx.deliver(ctx.bot, uid, order_id, p["name"], items, key=p["key"])
+                await ctx.deliver(ctx.bot, uid, oid, p["name"], items, key=p["key"])
+
         ctx.spawn(_tg())
-    row = {"order_id": order_id, "product_key": key, "product_name": p["name"], "quantity": qty, "status": "completed", "charged": charged,
-           "items": items, "created_at": now_iso}
-    return _json({"ok": True, "order": _order_json(row), "balance_usd": _num(new_bal) if new_bal is not None else None,
-                  "balance_inr": _num(_inr_floor(new_bal)) if new_bal is not None else None})
+    return await _receipt(uid, finished["order"], finished["balance"])
 
 
 # ───────────────────────── wallet top-up (Razorpay UPI QR) ─────────────────────────
 async def h_deposit(request):
     me = await _me(request)
     uid = me["uid"]
+    if C.MAINTENANCE and not ctx.is_admin(uid):
+        raise WErr(503, "Payments are paused for maintenance.")
     if not ctx.rzp_enabled():
         raise WErr(503, "Online top-up is not available right now. Contact support.")
     _limit(f"dep:{uid}", 6, 600)
     b = await _body(request)
     try:
-        inr = Decimal(str(b.get("inr"))).quantize(Decimal("1"))
+        inr = Decimal(str(b.get("inr")))
+        if not inr.is_finite() or inr != inr.to_integral_value():
+            raise ValueError
     except Exception:
         raise WErr(422, "Enter a valid amount.")
     if not (C.MIN_DEPOSIT_INR <= inr <= C.MAX_DEPOSIT_INR):
         raise WErr(422, f"Amount must be between ₹{C.MIN_DEPOSIT_INR:,.0f} and ₹{C.MAX_DEPOSIT_INR:,.0f}.")
     await ctx.db.expire_upi()
-    ref = f"DP{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:10].upper()}"
+    ref = f"DPW{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:10].upper()}"
     usd = (inr / RATE["inr"]).quantize(SIX)
     expires = time.time() + C.RAZORPAY_EXPIRY_MIN * 60
-    await ctx.db.create_deposit({"payment_ref": ref, "tg_id": uid, "method": "razorpay", "status": "creating", "inr_amount": inr, "amount": usd,
-                                 "expires_at": datetime.fromtimestamp(expires, timezone.utc).isoformat()})
+    await _rpc(
+        "open_deposit",
+        p_uid=uid,
+        p_ref=ref,
+        p_inr=inr,
+        p_usd=usd,
+        p_exp=datetime.fromtimestamp(expires, timezone.utc).isoformat(),
+    )
     try:
-        qr = await ctx.rzp.create_qr(inr, ref, C.BOT_NAME, f"Wallet top-up {uid}", expires, {"tg_id": str(uid), "src": "web"})
+        qr = await ctx.rzp.create_qr(
+            inr, ref, C.BOT_NAME, f"Wallet top-up {uid}", expires, {"tg_id": str(uid), "src": "web"}
+        )
+        if not qr.get("id") or not str(qr.get("image_url", "")).startswith("https://"):
+            raise ValueError("Missing Razorpay payment image")
     except Exception:
         log.exception("web razorpay QR failed")
         await ctx.db.update_deposit(ref, {"status": "failed"})
         raise WErr(502, "Could not create the payment QR. Please try again.")
-    await ctx.db.update_deposit(ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": qr.get("image_url")})
-    return _json({"ok": True, "ref": ref, "image": qr.get("image_url"), "inr": _num(inr), "usd": _num(usd), "expires_in": C.RAZORPAY_EXPIRY_MIN * 60})
+    await ctx.db.update_deposit(
+        ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": qr.get("image_url")}
+    )
+    return _json(
+        {
+            "ok": True,
+            "ref": ref,
+            "image": qr.get("image_url"),
+            "inr": _num(inr),
+            "usd": _num(usd),
+            "expires_in": C.RAZORPAY_EXPIRY_MIN * 60,
+        }
+    )
 
 
 async def h_deposit_status(request):
     me = await _me(request)
+    _limit(f"ds:{me['uid']}", 60, 60)
     d = await ctx.db.get_deposit(request.match_info["ref"])
-    if not d or d["tg_id"] != me["uid"]:
+    if not d or d["tg_id"] != me["uid"] or d["method"] != "razorpay":
         raise WErr(404, "Payment not found.")
-    status = "paid" if d["credited"] else ("closed" if d["status"] in ("cancelled", "expired", "failed") else "waiting")
+    status = (
+        "paid"
+        if d["credited"]
+        else ("closed" if d["status"] in ("cancelled", "expired", "failed") else "waiting")
+    )
     if status == "waiting":
         with suppress(Exception):
             if await ctx.rzp_verify(ctx.bot, d["payment_ref"], d):
                 status = "paid"
+    if status == "waiting" and d.get("expires_at"):
+        if datetime.fromisoformat(d["expires_at"].replace("Z", "+00:00")).timestamp() < time.time():
+            status = "closed"
     out = {"ok": True, "status": status}
     if status == "paid":
         out["me"] = _me_json(await _me(request))
@@ -743,8 +1081,62 @@ async def h_index(request):
     if _page["html"] is None or os.getenv("WEB_DEV") == "1":
         _page["html"] = INDEX.read_text(encoding="utf-8")
     resp = web.Response(text=_page["html"], content_type="text/html", headers={"Cache-Control": "no-cache"})
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data: https:; base-uri 'none'; object-src 'none'; "
+        "form-action 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    )
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.enable_compression()
     return resp
+
+
+async def _stale_orders():
+    """A process can stop after reservation but before receiving a supplier response."""
+    while True:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+            rows = await ctx.db._req(
+                "PATCH",
+                "/orders",
+                params={
+                    "order_id": "like.WB*",
+                    "status": "eq.pending",
+                    "created_at": f"lt.{cutoff}",
+                    "select": "order_id",
+                },
+                body={"status": "review", "error": "Checkout interrupted"},
+                prefer="return=representation",
+            )
+            if rows:
+                await ctx.notify_admins(
+                    ctx.bot,
+                    f"{len(rows)} interrupted website order(s) moved to Review. "
+                    "Check the supplier before settling any held funds.",
+                )
+        except Exception:
+            log.warning("Could not reconcile interrupted website orders")
+        await asyncio.sleep(300)
+
+
+async def _watch_orders(app):
+    task = asyncio.create_task(_stale_orders())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+async def _cleanup(app):
+    if _meta["http"]:
+        await _meta["http"].aclose()
+        _meta["http"] = None
+
+
+async def h_health(request):
+    return web.Response(text="ok")
 
 
 @web.middleware
@@ -755,6 +1147,13 @@ async def _mw(request: web.Request, handler):
         resp = await handler(request)
     except WErr as e:
         return _json({"ok": False, "error": e.message, **e.extra}, e.status)
+    except web.HTTPRequestEntityTooLarge:
+        return _json({"ok": False, "error": "Request too large."}, 413)
+    except (DBError, httpx.HTTPError):
+        log.warning("Store service unavailable on %s", request.path)
+        return _json(
+            {"ok": False, "error": "Store service unavailable. Check your orders before retrying."}, 503
+        )
     except web.HTTPException:
         raise
     except Exception:
@@ -762,25 +1161,49 @@ async def _mw(request: web.Request, handler):
         return _json({"ok": False, "error": "Something went wrong. Please try again."}, 500)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
+    resp.headers.setdefault(
+        "Content-Security-Policy", "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    )
     return resp
 
 
 def setup(app: web.Application, **deps):
     for k, v in deps.items():
         setattr(ctx, k, v)
-    sub = web.Application(middlewares=[_mw])
+    sub = web.Application(middlewares=[_mw], client_max_size=32768)
     r = sub.router
     r.add_get("/config", h_config)
     r.add_get("/products", h_products)
     r.add_get("/me", h_me)
     r.add_get("/orders", h_orders)
+    r.add_get("/orders/{order_id}", h_order)
+    r.add_get("/deposits", h_deposits)
+    r.add_get("/checkout/{ref}", h_checkout_status)
     r.add_get("/deposit/{ref}", h_deposit_status)
-    for path, h in (("/auth/check", h_auth_check), ("/tg/start", h_tg_start), ("/tg/poll", h_tg_poll), ("/signup", h_signup), ("/verify", h_verify), ("/login", h_login), ("/tg-login", h_tg_login), ("/link-telegram", h_link_tg),
-                    ("/logout", h_logout), ("/buy", h_buy), ("/deposit", h_deposit)):
+    for path, h in (
+        ("/auth/check", h_auth_check),
+        ("/tg/start", h_tg_start),
+        ("/tg/poll", h_tg_poll),
+        ("/signup", h_signup),
+        ("/verify", h_verify),
+        ("/login", h_login),
+        ("/tg-login", h_tg_login),
+        ("/link-telegram", h_link_tg),
+        ("/logout", h_logout),
+        ("/buy", h_buy),
+        ("/deposit", h_deposit),
+    ):
         r.add_post(path, h)
     app.add_subapp("/w/api", sub)
     app.router.add_get("/w/logo/{h}", h_logo)
     app.router.add_get("/", h_index)
-    app.router.add_get("/health", lambda _r: web.Response(text="ok"))
-    log.info("website enabled at %s/ (email OTP: %s)", site_url() or "<set WEBHOOK_BASE_URL>", "on" if smtp_ready() else "off")
+    app.router.add_get("/health", h_health)
+    app.router.add_static("/w/assets/", ASSETS)
+    app.on_cleanup.append(_cleanup)
+    if not deps.get("demo"):
+        app.cleanup_ctx.append(_watch_orders)
+    log.info(
+        "website enabled at %s/ (email OTP: %s)",
+        site_url() or "<set WEBHOOK_BASE_URL>",
+        "on" if smtp_ready() else "off",
+    )

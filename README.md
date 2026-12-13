@@ -1,4 +1,8 @@
-# Cuppons Store — Premium Telegram Bot
+# Cuppons Store v57 — Telegram bot and storefront
+
+**Already on v56?** Deploy the updated `web/` folder. No database or bot changes are required for this release.
+
+**Upgrading from v55?** Run `upgrade_v56.sql` in Supabase before deploying the code. For fresh installations run `schema.sql`. [Setup guide and local demo](DEPLOY.md).
 
 Aiogram 3 · Supabase · Render (webhook) · Colored inline buttons
 
@@ -7,7 +11,7 @@ Aiogram 3 · Supabase · Render (webhook) · Colored inline buttons
    Settings → API → copy `Project URL` and **service_role** key (server-only secret!).
 2. **BotFather** → /newbot → copy token.
 3. **GitHub** → push this folder to a *private* repo (never commit `.env`).
-4. **Render** → New → Web Service → connect repo → add env vars from `.env.example`
+4. **Render** → New → Web Service → connect repo → add env vars from `DEPLOY.md`
    (or New → Blueprint, it reads `render.yaml`).
 5. Open your bot → /start
 
@@ -295,12 +299,12 @@ Tap below to buy now, or stop future alerts.
 - Group clean-up: bot deletes "X joined", "X left" and "pinned a message" lines (Settings -> Clean group join/leave messages). Bot must be group admin with "Delete messages" (and "Pin messages" for pinning).
 
 
-## v48: Website (naya design, Mini App nahi) + v47 setup
+## v57 website
 Bot ke **usi server** par website chalti hai: `https://<your-app>.onrender.com/`. Wallet, prices (markup), live stock, supplier purchase, referral aur group feed sab bot jaisa hi hai.
-Files: `website.py` (backend `/w/api/*`) · `web/index.html` (poori site, ek file) · bot me **Open Website** button (ab normal link, browser me khulta hai, Mini App nahi).
+Files: `website.py` (backend `/w/api/*`) · `web/index.html` aur `web/assets/` (storefront) · bot me **Open Website** button (ab normal link, browser me khulta hai, Mini App nahi).
 
 **Setup**
-1. Supabase SQL Editor me `schema.sql` ka **v47 block** run karo (`web_accounts` table, safe to re-run).
+1. Existing v55 database par Supabase SQL Editor mein `upgrade_v56.sql` run karein. Fresh installation par `schema.sql` run karein.
 2. Deploy karo. Webhook mode zaroori hai (`RENDER_EXTERNAL_URL` / `WEBHOOK_BASE_URL`, HTTPS). Koi naya pip package nahi.
 3. **Telegram login**: ab BotFather `/setdomain` ki zarurat nahi. Website "Continue with Telegram" par one-time link banati hai, bot me user **Start → Yes, it's me** dabata hai, aur website apne aap sign in ho jati hai.
 4. **Bot ka website button**: HTTPS URL hote hi bot ke home me **Open Website** (green) aa jata hai. Site browser me khulti hai; wahan "Continue with Telegram" se login hota hai. Naam badalna / hide karna: Admin → Customize bot → Home → Buttons.
@@ -309,19 +313,19 @@ Files: `website.py` (backend `/w/api/*`) · `web/index.html` (poori site, ek fil
 
 **Kaise chalta hai**
 - **Email account** ka alag wallet hota hai (`users` table me negative id). Telegram connect karte hi wallet, orders aur deposits real Telegram id par move ho jate hain, aur bot me wahi balance dikhta hai.
-- **Login ka tarika (v48)**: pehle email poochta hai. Email purani hai to sirf password, nayi hai to naam + password (SMTP set ho to 6-digit code). Ya **Continue with Telegram** (bot me confirm). Telegram login = bot wala hi account / wallet, seedha.
+- **Login ka tarika**: pehle email poochta hai. Email purani hai to sirf password, nayi hai to naam + password (SMTP set ho to 6-digit code). Ya **Continue with Telegram** (bot me confirm). Telegram login = bot wala hi account / wallet, seedha.
 - **Add funds** (website): Razorpay UPI QR, auto-verify, bot jaisi hi deposit entry (admin alert, group feed bhi). Crypto (CCPayment) deposit abhi sirf bot me hai.
-- **Buy**: cart ya Buy now → wallet se payment → items turant page par + Orders me. Telegram-linked user ko bot me bhi delivery message aata hai. Same request dobara bheji to double charge nahi hota (idempotency ref).
-- **Categories me logos (v48)**: home par har category tile me uske products ke logo dikhte hain, shop ke category chips me bhi, aur "All" me category-wise sections.
-- **Smooth (v48)**: heavy blur / glow hata diya, sirf transform+opacity animations, products cache hote hain (page turant dikhta hai), gzip on.
-- **Logos**: admin ki uploaded photo → supplier image URL → `logos/` folder → premium-emoji sticker (static preview). Kuch na mile to colour wala letter badge. Bot me jo `/brand`, Admin → Logos set hai wahi website par dikhta hai.
+- Cart mein quantities check karke Checkout dabayein. Delivery **My orders** mein milegi. Telegram-linked accounts ko bot mein bhi delivery aati hai.
+- Search, category filters, availability, sorting aur saved products storefront mein hain. Cart aur saved items isi browser mein rehte hain.
+- Local brand icons ke saath admin-uploaded logos, supplier images aur `logos/` folder supported hain. Unknown logos ke liye fallback hai.
+- Website checkout, account linking aur website UPI credits ke liye v56 database functions required hain.
 - Email-only (negative id) users ko broadcast / alerts / join-reminder nahi jate (`db.py` me `tg_id > 0` filter).
 - Reseller API (`/api/v1`) aur web admin (`/admin`) pehle jaise chalte hain.
 
 **Dhyan rakho**
 - Forgot password abhi nahi hai: user ko support se contact karna hota hai.
 - Mobile par usi phone ka QR scan nahi hota: user screenshot lekar UPI app ke gallery-scan se pay kar sakta hai (page par likha hai).
-- Test fake DB + fake supplier se hua (signup, login, buy, double-charge guard, Telegram signature, wallet link). Live Supabase / Razorpay / BotFather par ek chhota test purchase aur ₹ test deposit zaroor karo.
+- Local verification ke steps [DEPLOY.md](DEPLOY.md) mein hain. Live integrations ko production se pehle staging mein verify karein.
 
 
 

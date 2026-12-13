@@ -1,798 +1,167 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Cuppons Store — Premium plans, without the premium price</title>
-<meta name="description" content="Spotify, ChatGPT, CapCut, Canva and dozens more — priced in USDT, paid from one wallet, delivered in Telegram.">
-<meta name="theme-color" content="#F6F6F4">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
-<style>
-:root{
-  --bg:#F6F6F4;--surface:#FFFFFF;--surface2:#EFEFEB;--ink:#111114;--dim:#6D6D66;--border:#E6E6E0;
-  --accent:#0E7A4F;--accent2:#2FBF82;--on-accent:#FFFFFF;--warn:#B56A00;--warn-bg:#FDF3E3;
-  --shadow-sm:0 1px 2px rgb(17 17 20/0.05);--shadow:0 1px 2px rgb(17 17 20/0.05),0 12px 32px -16px rgb(17 17 20/0.18);
-  --r-card:18px;--r-sheet:28px;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
-  --d:"Sora",system-ui,-apple-system,"Segoe UI",sans-serif;
-}
-@media(prefers-color-scheme:dark){
-  :root{--bg:#101012;--surface:#1A1A1E;--surface2:#232329;--ink:#F2F2EF;--dim:#A1A19A;--border:#2B2B31;
-  --accent:#2FBF82;--warn:#F5B04C;--shadow-sm:0 1px 2px rgb(0 0 0/0.3);--shadow:0 1px 2px rgb(0 0 0/0.3),0 12px 32px -16px rgb(0 0 0/0.5)}
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{background:var(--bg);color:var(--ink);scroll-behavior:smooth;-webkit-text-size-adjust:100%}
-body{font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;overflow-x:hidden;background:var(--bg)}
-h1,h2,h3,.sora,.price,.num{font-family:var(--d);letter-spacing:-0.02em}
-.num,.price{font-variant-numeric:tabular-nums}
-::selection{background:var(--accent);color:#fff}
-button,input,select{font:inherit;color:inherit}
-button{cursor:pointer;background:none;border:0}
-a{color:inherit;text-decoration:none}
-:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-img{display:block}
-.wrap{max-width:1152px;margin:0 auto;padding:0 20px}
-svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-/* ---------- header ---------- */
-header{position:sticky;top:0;z-index:60;background:rgb(246 246 244/0.85);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--border);transition:box-shadow .3s}
-@media(prefers-color-scheme:dark){header{background:rgb(16 16 18/0.85)}}
-header.scrolled{box-shadow:0 8px 24px -12px rgb(17 17 20/0.18)}
-.hd{max-width:1152px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:24px}
-.wordmark{font-family:var(--d);font-weight:800;font-size:24px;letter-spacing:-0.02em;line-height:1}
-.wordmark b{color:var(--accent)}
-nav.main{display:flex;gap:4px;margin:0 auto}
-nav.main a{position:relative;padding:8px 12px;font-size:14px;font-weight:600;color:var(--dim);border-radius:999px}
-nav.main a::after{content:"";position:absolute;left:12px;right:12px;bottom:4px;height:2px;background:var(--accent);border-radius:2px;transform:scaleX(0);transform-origin:left;transition:transform .3s}
-nav.main a:hover{color:var(--ink)}
-nav.main a:hover::after{transform:scaleX(1)}
-.hd .sp{flex:1}
-@media(max-width:760px){nav.main{display:none}}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;border-radius:999px;padding:12px 22px;font-size:15px;transition:transform .18s,box-shadow .3s,background .2s;position:relative;overflow:hidden}
-.btn:active{transform:scale(0.95)}
-.btn-dark{background:var(--ink);color:var(--bg)}
-.btn-light{background:var(--surface);color:var(--ink);border:1px solid var(--border)}
-.btn-green{background:var(--accent);color:var(--on-accent)}
-.btn::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 40%,rgb(255 255 255/0.45) 50%,transparent 60%);transform:translateX(-120%);transition:transform .7s}
-.btn:hover::after{transform:translateX(120%)}
-.btn-sm{padding:9px 16px;font-size:14px}
-.cart-btn{position:relative;width:44px;height:44px;border-radius:50%;background:var(--surface);border:1px solid var(--border);display:grid;place-items:center;box-shadow:var(--shadow-sm)}
-.cart-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;background:var(--accent);color:#fff;font:700 11px/20px var(--d);text-align:center;border-radius:999px;border:2px solid var(--bg)}
-.cart-badge.pop{animation:pop .5s cubic-bezier(0.22,1.18,0.36,1)}
-@keyframes pop{0%{transform:scale(0.4)}60%{transform:scale(1.35)}100%{transform:scale(1)}}
-/* ---------- hero ---------- */
-.hero{position:relative;overflow:hidden}
-.hero::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgb(17 17 20/0.10) 1.2px,transparent 1.2px);background-size:22px 22px;-webkit-mask-image:radial-gradient(ellipse 90% 80% at 50% 30%,#000 30%,transparent 75%);mask-image:radial-gradient(ellipse 90% 80% at 50% 30%,#000 30%,transparent 75%);pointer-events:none}
-.hero-grid{position:relative;display:grid;grid-template-columns:1.05fr 0.95fr;gap:48px;align-items:center;padding:64px 0 56px}
-@media(max-width:860px){.hero-grid{grid-template-columns:1fr;gap:40px;padding:48px 0 40px}}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--dim);background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:7px 13px;box-shadow:var(--shadow-sm)}
-.dot-live{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 2.2s infinite}
-@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgb(14 122 79/0.35)}55%{box-shadow:0 0 0 7px rgb(14 122 79/0)}}
-.hero h1{font-size:48px;line-height:1.02;font-weight:800;margin:22px 0 18px}
-@media(max-width:640px){.hero h1{font-size:42px}}
-.hero h1 .ln{display:block;overflow:hidden;padding-bottom:.08em;margin-bottom:-.08em}
-.hero h1 .ln>span{display:block;animation:lineUp .95s cubic-bezier(0.22,1,0.36,1) both}
-.hero h1 .ln:nth-child(2)>span{animation-delay:70ms}
-.hero h1 .ln:nth-child(3)>span{animation-delay:180ms}
-.hero h1 .ln:nth-child(4)>span{animation-delay:290ms}
-@keyframes lineUp{from{transform:translateY(112%) rotate(2.5deg)}to{transform:translateY(0) rotate(0)}}
-.hero h1 .dim{color:var(--dim)}
-.hero h1 .g{color:var(--accent)}
-.hero p.sub{font-size:18px;line-height:1.6;color:var(--dim);max-width:46ch}
-.hero-cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}
-.stats{display:flex;gap:36px;flex-wrap:wrap;margin-top:36px}
-.stats b{display:block;font-family:var(--d);font-size:30px;font-weight:700;line-height:1.1}
-.stats span{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
-/* hero tiles */
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;perspective:800px}
-.tile{position:relative;border:0;border-radius:26%;aspect-ratio:1;display:grid;place-items:center;box-shadow:var(--shadow);cursor:pointer;transition:transform .9s ease;animation:rise .7s cubic-bezier(0.22,1,0.36,1) both,drift 6.4s ease-in-out infinite alternate;transform:translate3d(calc(var(--px,0)*1px),calc(var(--py,0)*1px),0)}
-.tile:nth-child(3n+1){--tilt:-4deg}
-.tile:nth-child(3n+2){--tilt:3deg}
-.tile:nth-child(3n){--tilt:-2deg}
-.tile:nth-child(3n+2){margin-top:22px}
-.tile:nth-child(n+4){animation-delay:.28s,.4s}
-.tile:nth-child(n+7){animation-delay:.36s,.8s}
-.tile:nth-child(2){animation-delay:.08s,.2s}.tile:nth-child(3){animation-delay:.16s,.6s}
-.tile:nth-child(5){animation-delay:.24s,1s}.tile:nth-child(6){animation-delay:.32s,.3s}
-.tile:nth-child(8){animation-delay:.4s,.9s}.tile:nth-child(9){animation-delay:.48s,.5s}
-@keyframes rise{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:translateY(0)}}
-@keyframes drift{from{transform:translateY(0) rotate(var(--tilt,0deg))}to{transform:translateY(-11px) rotate(calc(var(--tilt,0deg) + 1.5deg))}}
-.tile:hover{transform:translateY(-4px) scale(1.05)}
-.tile img{width:100%;height:100%;object-fit:cover;border-radius:26%}
-.tile .glyph{width:46px;height:46px;display:grid;place-items:center}
-.tile .glyph svg{width:46px;height:46px}
-.tile .mono{font-family:var(--d);font-weight:800;font-size:34px;color:#fff}
-.tile .chip{position:absolute;left:50%;bottom:-12px;transform:translateX(-50%);background:var(--surface);color:var(--ink);font:700 12px/1 var(--d);padding:7px 11px;border-radius:999px;box-shadow:var(--shadow);white-space:nowrap}
-.tile .chip small{color:var(--dim);font-weight:600}
-/* ---------- marquee ---------- */
-.marquee{border-block:1px solid var(--border);padding:16px 0;overflow:hidden;background:var(--surface);-webkit-mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
-.mq-track{display:flex;gap:28px;width:max-content;animation:mq 46s linear infinite}
-.marquee:hover .mq-track{animation-play-state:paused}
-@keyframes mq{to{transform:translateX(-50%)}}
-.mq-item{display:flex;align-items:center;gap:10px;flex:none}
-.mq-item .lg{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;overflow:hidden;flex:none;box-shadow:var(--shadow-sm)}
-.mq-item .lg img{width:100%;height:100%;object-fit:cover}
-.mq-item .lg svg{width:24px;height:24px}
-.mq-item .lg .mono{font-family:var(--d);font-weight:800;font-size:18px;color:#fff}
-.mq-item b{display:block;font-size:14px;font-weight:600;line-height:1.25}
-.mq-item span{font-size:12px;color:var(--dim)}
-/* ---------- sections ---------- */
-section{padding:64px 0}
-.sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
-h2{font-size:30px;font-weight:700;line-height:1.15}
-.sec-sub{color:var(--dim);font-size:14px;margin-top:6px}
-.sec-sub button{color:var(--accent);font-weight:600;display:inline-flex;gap:6px;align-items:center}
-.sec-sub button .spin{width:14px;height:14px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;display:inline-block}
-@keyframes spin{to{transform:rotate(360deg)}}
-.count{font-size:14px;font-weight:600;color:var(--dim)}
-/* controls */
-.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
-.search{flex:1;min-width:220px;display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:12px 18px;transition:box-shadow .2s,border-color .2s}
-.search:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px rgb(14 122 79/0.14),var(--shadow-sm)}
-.search input{flex:1;border:0;background:none;outline:0;font-size:15px;min-width:0}
-.search input::placeholder{color:var(--dim)}
-select.sort{background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:12px 16px;font-size:14px;font-weight:600;cursor:pointer}
-.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.chip{padding:9px 16px;border-radius:999px;font-size:14px;font-weight:600;background:var(--surface);border:1px solid var(--border);color:var(--dim);transition:all .2s}
-.chip:hover{color:var(--ink)}
-.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.chip.toggle{margin-left:auto;display:inline-flex;align-items:center;gap:8px}
-.chip.toggle .tdot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
-.chip.toggle.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.chip.toggle.on .tdot{background:#fff}
-/* grid + cards */
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
-@media(min-width:640px){.grid{grid-template-columns:repeat(4,1fr);gap:16px}}
-.card{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:16px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px;text-align:left;overflow:hidden;transition:transform .3s,box-shadow .3s,border-color .2s;cursor:pointer}
-@media(min-width:640px){.card{padding:20px}}
-.card:hover{transform:translateY(-6px);box-shadow:var(--shadow);border-color:var(--border)}
-.card::after{content:"";position:absolute;inset:0;background:radial-gradient(220px circle at var(--mx,50%) var(--my,50%),rgb(14 122 79/0.09),transparent 70%);opacity:0;transition:opacity .25s;pointer-events:none}
-.card:hover::after{opacity:1}
-.card .lg{width:64px;height:64px;border-radius:20px;display:grid;place-items:center;overflow:hidden;flex:none;transition:transform .3s;box-shadow:var(--shadow-sm)}
-@media(min-width:640px){.card .lg{width:72px;height:72px}}
-.card:hover .lg{transform:translateY(-3px) scale(1.07) rotate(-3deg)}
-.card .lg img{width:100%;height:100%;object-fit:cover}
-.card .lg svg{width:34px;height:34px}
-.card .lg .mono{font-family:var(--d);font-weight:800;font-size:26px;color:#fff}
-.card .cat{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
-.card h3{font-size:14px;font-weight:600;line-height:1.35;min-height:40px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-@media(min-width:640px){.card h3{font-size:16px}}
-.stock{font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px}
-.stock i{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
-.stock.low{color:var(--warn)}.stock.low i{background:var(--warn)}
-.stock.out{color:var(--dim)}.stock.out i{background:var(--dim)}
-.card .foot{margin-top:auto;display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
-.price b{font-size:18px;font-weight:700}
-@media(min-width:640px){.price b{font-size:20px}}
-.price small{font-size:11px;font-weight:700;color:var(--dim);margin-left:2px}
-.price .inr{display:block;font-size:12px;color:var(--dim);font-weight:400}
-.add-btn{background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;padding:9px 18px;border-radius:999px;flex:none;transition:transform .18s}
-.add-btn:active{transform:scale(0.95)}
-.add-btn.sold{background:var(--surface2);color:var(--dim);cursor:default}
-.stepper{display:inline-flex;align-items:center;background:var(--ink);color:var(--bg);border-radius:999px;flex:none}
-.stepper button{width:34px;height:34px;font-size:18px;font-weight:600;color:var(--bg)}
-.stepper span{min-width:22px;text-align:center;font:700 14px var(--d)}
-.card.soldout .lg{opacity:.45;filter:saturate(0.5)}
-.sk{height:210px;border-radius:var(--r-card);background:linear-gradient(90deg,var(--surface2) 25%,var(--surface) 50%,var(--surface2) 75%);background-size:200% 100%;animation:shim 1.4s linear infinite}
-@keyframes shim{to{background-position:-200% 0}}
-.empty{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:56px 24px;text-align:center}
-.empty h3{font-size:20px;margin-bottom:8px}
-.empty p{color:var(--dim);margin-bottom:20px}
-/* reveal */
-.rv{opacity:0;transform:translateY(26px);filter:blur(5px);transition:opacity .8s,transform .8s,filter .8s}
-.rv.in{opacity:1;transform:none;filter:none}
-.rv.d1{transition-delay:110ms}.rv.d2{transition-delay:220ms}
-/* how */
-.how-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-@media(max-width:760px){.how-grid{grid-template-columns:1fr}}
-.how-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:24px;box-shadow:var(--shadow-sm)}
-.how-card .n{font-family:var(--d);font-size:14px;font-weight:700;color:var(--accent)}
-.how-card h3{font-size:20px;margin:10px 0 8px}
-.how-card p{color:var(--dim);font-size:15px;line-height:1.6}
-.how-card a{color:var(--accent);font-weight:600;display:inline-block;margin-top:14px}
-.banner{margin-top:16px;background:var(--ink);color:var(--bg);border-radius:var(--r-card);padding:32px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
-.banner h3{font-size:24px}
-.banner p{opacity:.75;margin-top:6px}
-.banner .btn{background:var(--bg);color:var(--ink)}
-/* footer */
-footer{border-top:1px solid var(--border);padding:40px 0 56px}
-footer p{color:var(--dim);font-size:14px;line-height:1.7;max-width:72ch;margin-top:14px}
-/* overlays */
-.ov{position:fixed;inset:0;z-index:80;background:rgb(0 0 0/0.45);backdrop-filter:blur(3px);display:none;align-items:flex-end;justify-content:center}
-.ov.on{display:flex}
-@media(min-width:640px){.ov{align-items:center;padding:24px}}
-.sheet{background:var(--surface);width:100%;max-width:28rem;max-height:92dvh;overflow:auto;border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:24px;position:relative;animation:sheetIn .55s cubic-bezier(0.22,1.18,0.36,1)}
-@media(min-width:640px){.sheet{border-radius:var(--r-sheet)}}
-.sheet.out{animation:sheetOut .26s ease forwards}
-@keyframes sheetIn{from{transform:translateY(44px) scale(0.97);opacity:0}to{transform:none;opacity:1}}
-@keyframes sheetOut{to{transform:translateY(44px) scale(0.97);opacity:0}}
-.handle{width:40px;height:4px;border-radius:4px;background:var(--border);margin:0 auto 16px}
-@media(min-width:640px){.handle{display:none}}
-.x{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:50%;background:var(--surface2);display:grid;place-items:center;font-size:18px}
-.sheet .lg{width:80px;height:80px;border-radius:24px;display:grid;place-items:center;overflow:hidden;box-shadow:var(--shadow-sm)}
-.sheet .lg img{width:100%;height:100%;object-fit:cover}
-.sheet .lg svg{width:40px;height:40px}
-.sheet .lg .mono{font-family:var(--d);font-weight:800;font-size:32px;color:#fff}
-.sheet h3{font-size:24px;margin:14px 0 6px}
-.sheet .desc{list-style:none;margin:16px 0;border-top:1px solid var(--border);padding-top:16px}
-.sheet .desc li{position:relative;padding-left:18px;color:var(--dim);font-size:15px;line-height:1.6;margin-bottom:8px}
-.sheet .desc li::before{content:"";position:absolute;left:0;top:9px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
-.sheet .foot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:20px}
-.sheet .foot .price b{font-size:24px}
-.sheet .foot .price .inr{font-size:13px}
-/* drawer */
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(100%,26rem);z-index:85;background:var(--surface);box-shadow:-16px 0 48px -16px rgb(17 17 20/0.25);transform:translateX(102%);transition:transform .55s ease;display:flex;flex-direction:column;padding:24px}
-.drawer.on{transform:none}
-.drawer.out{transform:translateX(102%);transition:transform .3s ease}
-.drawer h3{font-size:24px}
-.drawer .body{flex:1;overflow:auto;margin-top:20px}
-.cart-empty{text-align:center;padding:48px 8px}
-.cart-empty .ic{width:64px;height:64px;border-radius:50%;background:var(--surface2);display:grid;place-items:center;margin:0 auto 16px;color:var(--dim)}
-.cart-empty p{color:var(--dim);margin:8px 0 20px}
-.crow{display:flex;gap:12px;align-items:center;border:1px solid var(--border);border-radius:16px;padding:12px;margin-bottom:10px}
-.crow .lg{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;overflow:hidden;flex:none;box-shadow:var(--shadow-sm)}
-.crow .lg img{width:100%;height:100%;object-fit:cover}
-.crow .lg svg{width:24px;height:24px}
-.crow .lg .mono{font-family:var(--d);font-weight:800;font-size:18px;color:#fff}
-.crow b{font-size:14px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
-.crow span{font-size:12px;color:var(--dim)}
-.drawer .total{display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid var(--border);padding-top:16px;margin-top:8px}
-.drawer .total b{font-size:24px}
-.drawer .note{font-size:13px;color:var(--dim);text-align:center;margin:12px 0}
-.clear-cart{display:block;margin:0 auto;font-size:13px;color:var(--dim);text-decoration:underline}
-/* sign-in */
-.sign-row{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border-radius:18px;padding:18px;margin-top:12px;border:1px solid var(--border)}
-.sign-row.tg{background:#26A5E4;color:#fff;border-color:#26A5E4}
-.sign-row.gm{background:var(--surface)}
-.sign-row b{display:block;font-size:16px}
-.sign-row span{font-size:13px;opacity:.85}
-.sign-row .arr{margin-left:auto;font-size:20px}
-.info-box{display:flex;gap:10px;background:var(--surface2);border-radius:14px;padding:14px;margin-top:16px;font-size:13px;color:var(--dim);line-height:1.55}
-.sign-foot{text-align:center;font-size:14px;color:var(--dim);margin-top:16px}
-.sign-foot a{color:var(--accent);font-weight:600}
-/* auth / funds / orders */
-.field{margin-top:14px}
-.field label{display:block;font-size:13px;font-weight:600;color:var(--dim);margin-bottom:6px}
-.field input{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:13px 14px;font-size:15px;outline:0}
-.field input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgb(14 122 79/0.14)}
-.err{color:#C0392B;font-size:13px;line-height:1.5;min-height:18px;margin-top:10px}
-.err.ok{color:var(--accent)}
-.otp-row{display:flex;gap:8px;margin-top:14px}
-.otp-row input{width:44px;height:52px;text-align:center;font-size:20px;font-weight:700;border:1px solid var(--border);border-radius:12px;background:var(--surface);outline:0}
-.otp-row input:focus{border-color:var(--accent)}
-.qr-box{width:220px;height:220px;margin:16px auto;background:#fff;border-radius:12px;padding:10px;display:grid;place-items:center;overflow:hidden}
-.qr-box img{width:100%;height:100%;object-fit:contain}
-.pill-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.pill-row button{border:1px solid var(--border);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;background:var(--surface)}
-.pill-row button:hover{border-color:var(--accent)}
-.ord{border-top:1px solid var(--border);padding:14px 0}
-.ord pre{white-space:pre-wrap;word-break:break-all;background:var(--surface2);padding:10px;margin:8px 0;font:13px system-ui,sans-serif;border:1px solid var(--border);border-radius:10px}
-.acct-bal{font-size:44px;font-weight:800;line-height:1;margin:8px 0 4px}
-.tile .logo-slot{position:absolute;inset:0;border-radius:26%;overflow:hidden;display:grid;place-items:center}
-.tile .logo-slot svg{width:46px;height:46px}
-.tile .logo-slot .mono{font-size:34px}
-/* toast */
-.toast{position:fixed;left:50%;bottom:calc(24px + var(--sab));transform:translate(-50%,80px);z-index:95;background:var(--ink);color:var(--bg);border-radius:999px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:12px;max-width:min(92vw,28rem);box-shadow:0 16px 40px -12px rgb(0 0 0/0.4);opacity:0;transition:transform .5s cubic-bezier(0.22,1.18,0.36,1),opacity .28s;pointer-events:none}
-.toast.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
-.toast.out{transform:translate(-50%,80px);opacity:0;transition:transform .28s,opacity .28s}
-.toast .ck{width:26px;height:26px;border-radius:50%;background:var(--accent);display:grid;place-items:center;flex:none}
-.toast .ck svg{width:14px;height:14px;stroke:#fff;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
-.toast .ck path{stroke-dasharray:20;stroke-dashoffset:20;animation:draw .5s .15s forwards}
-@keyframes draw{to{stroke-dashoffset:0}}
-.toast span{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.toast button{background:var(--bg);color:var(--ink);font-weight:600;font-size:13px;padding:8px 14px;border-radius:999px;flex:none}
-.sr{position:absolute;left:-9999px}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.rv{opacity:1;transform:none;filter:none}}
-</style></head>
-<body>
-<header id="hdr"><div class="hd">
-  <a class="wordmark" href="#top">cuppons<b>.</b></a>
-  <nav class="main" aria-label="Main"><a href="#shop">Shop</a><a href="#how">How it works</a><a href="#" id="navOrders">Orders</a></nav>
-  <span class="sp"></span>
-  <button class="btn btn-dark btn-sm" id="signinBtn"><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>Sign in</button>
-  <button class="cart-btn" id="cartBtn" aria-label="Open cart"><svg class="i" viewBox="0 0 24 24"><path d="M3 4h3l2 11h11l2-8H7"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg><span class="cart-badge" id="cartBadge" hidden>0</span></button>
-</div></header>
-
-<main id="top">
-  <section class="hero"><div class="wrap hero-grid">
-    <div>
-      <span class="eyebrow"><span class="dot-live"></span><span id="stockEyebrow">Loading the catalog…</span></span>
-      <h1><span class="ln"><span>Premium plans.</span></span><span class="ln"><span class="dim">Without the</span></span><span class="ln"><span>premium price<b class="g">.</b></span></span></h1>
-      <p class="sub">Spotify, ChatGPT, CapCut, Canva and dozens more — priced in USDT, paid from one wallet, delivered in Telegram.</p>
-      <div class="hero-cta">
-        <a class="btn btn-dark" href="#shop">Shop the catalog</a>
-        <button class="btn btn-light" id="heroSignin">Sign in with Telegram</button>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta
+      name="description"
+      content="Browse digital subscriptions and software, compare plans and access deliveries in your order history."
+    />
+    <title>Cuppons Store — Digital subscriptions</title>
+    <link rel="icon" href="/w/assets/mark.svg" type="image/svg+xml" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/w/assets/jakarta.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/w/assets/dm.woff2" />
+    <link rel="stylesheet" href="/w/assets/store.css" />
+    <link rel="stylesheet" href="/w/assets/motion.css" />
+    <script type="module" src="/w/assets/shop.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="/" aria-label="Store home"
+          ><img src="/w/assets/mark.svg" alt="" width="40" height="40" /><span data-brand
+            >Cuppons</span
+          ></a
+        >
+        <div class="find">
+          <label class="search"
+            ><i data-icon="search"></i>
+            <input
+              id="query"
+              aria-label="Search products"
+              type="search"
+              autocomplete="off"
+              placeholder="Search products and brands"
+            />
+            <kbd>/</kbd>
+          </label>
+          <button class="to-top" data-act="top" aria-label="Back to top" title="Back to top">
+            <svg class="progress" viewBox="0 0 36 36" aria-hidden="true">
+              <circle cx="18" cy="18" r="15.75" />
+              <circle class="track" cx="18" cy="18" r="15.75" pathLength="1" />
+            </svg>
+            <i data-icon="arrow-down"></i>
+          </button>
+        </div>
+        <nav aria-label="Account">
+          <button class="navlink" aria-label="My orders" data-act="orders">
+            <i data-icon="package"></i> My orders
+          </button>
+          <button class="navlink" aria-label="Wallet" data-act="wallet">
+            <i data-icon="wallet"></i><span id="wallet-label">Wallet</span>
+          </button>
+          <span class="separator"></span>
+          <button class="square" data-act="saved" aria-label="Saved products">
+            <i data-icon="heart"></i><b data-saved hidden></b>
+          </button>
+          <button class="square" data-act="cart" aria-label="Shopping cart">
+            <i data-icon="shopping-cart"></i><b data-count hidden></b>
+          </button>
+          <button class="primary sign" data-act="account">
+            <i data-icon="user-round"></i><span id="user-label">Sign in</span>
+          </button>
+        </nav>
       </div>
-      <div class="stats">
-        <div><b class="num" data-count id="statProducts">0</b><span>Products</span></div>
-        <div><b class="num">₹<span data-count id="statRate">100</span></b><span>Per 1 USDT</span></div>
-        <div><b class="num">₹<span data-count id="statMin">10</span></b><span>Min. top-up</span></div>
+    </header>
+    <main class="wrap">
+      <div id="notice" role="status" hidden></div>
+      <section class="hero intro" aria-labelledby="headline">
+        <img
+          src="/w/assets/bag.webp"
+          alt=""
+          fetchpriority="high"
+          class="art"
+          width="1728"
+          height="910"
+        />
+        <div class="glints" aria-hidden="true"><i></i><i></i></div>
+        <div class="hero-copy">
+          <h1 id="headline"><span>Premium apps.</span> <span>Smarter prices.</span></h1>
+          <p>One wallet for streaming, AI tools, gaming and more.</p>
+          <div class="actions">
+            <button class="light" data-act="browse">
+              Explore products <i data-icon="arrow-down"></i>
+            </button>
+            <button class="how" data-act="how"><i data-icon="circle-play"></i>How it works</button>
+          </div>
+        </div>
+      </section>
+      <section id="catalog" aria-labelledby="catalog-title">
+        <div class="category-strip">
+          <div id="categories" role="group" aria-label="Categories"></div>
+          <button class="square back" data-act="scrollLeft" aria-label="Previous categories" hidden>
+            <i data-icon="chevron-left"></i>
+          </button>
+          <button class="square forward" data-act="scrollRight" aria-label="More categories" hidden>
+            <i data-icon="chevron-right"></i>
+          </button>
+        </div>
+        <div class="toolbar">
+          <h2 id="catalog-title">All products</h2>
+          <span id="total" aria-live="polite"></span>
+          <div class="options">
+            <label class="stock-toggle"
+              ><input type="checkbox" role="switch" id="in-stock" /><span></span>In stock</label
+            >
+            <label class="sort"
+              ><i data-icon="arrow-up-down"></i><span id="sort-label">Featured</span
+              ><i data-icon="chevron-down"></i>
+              <select id="sort" aria-label="Sort products">
+                <option value="featured">Featured</option>
+                <option value="low">Price low to high</option>
+                <option value="high">Price high to low</option>
+                <option value="name">Name A–Z</option>
+              </select>
+            </label>
+            <div class="views">
+              <button data-act="grid" aria-label="Grid view" aria-pressed="true">
+                <i data-icon="layout-grid"></i>
+              </button>
+              <button data-act="list" aria-label="List view" aria-pressed="false">
+                <i data-icon="list"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="products" aria-live="polite"></div>
+        <div class="catalog-end">
+          <button data-act="more" class="outline" hidden>
+            Show more <i data-icon="chevron-down"></i>
+          </button>
+          <button data-act="reload" class="text small">
+            <i data-icon="refresh-cw"></i><span id="updated">Refresh catalog</span>
+          </button>
+        </div>
+      </section>
+      <noscript>Enable JavaScript to browse products and use your wallet.</noscript>
+    </main>
+    <footer>
+      <div class="wrap">
+        <div class="footer-row">
+          <a class="brand" href="/"
+            ><img src="/w/assets/mark.svg" alt="" width="32" height="32" /><span data-brand
+              >Cuppons</span
+            ></a
+          >
+          <button data-act="how">How it works</button>
+          <button data-act="orders">My orders</button>
+          <button data-act="support"><i data-icon="headset"></i> Support</button>
+        </div>
+        <div class="legal">
+          <span id="rate"></span
+          ><span>All product names and logos belong to their respective owners.</span>
+        </div>
       </div>
-    </div>
-    <div class="tiles" id="heroTiles" aria-label="Featured products"></div>
-  </div></section>
-
-  <div class="marquee" aria-hidden="true"><div class="mq-track" id="mqTrack"></div></div>
-
-  <section id="shop"><div class="wrap">
-    <div class="sec-head rv">
-      <div><h2>The catalog</h2><p class="sec-sub">Updated <span id="updatedAt">—</span> · <button id="refreshBtn">↻ Refresh prices</button></p></div>
-      <span class="count" id="prodCount"></span>
-    </div>
-    <div class="controls rv d1">
-      <label class="search"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--dim)"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/></svg><input id="q" type="search" placeholder="Search Spotify, CapCut, VPN…" aria-label="Search products"></label>
-      <select class="sort" id="sort" aria-label="Sort products">
-        <option value="featured">Featured</option><option value="lo">Price: low first</option>
-        <option value="hi">Price: high first</option><option value="az">Name A–Z</option>
-      </select>
-    </div>
-    <div class="chips rv d2" id="chips" role="group" aria-label="Categories"></div>
-    <div id="grid" style="margin-top:20px"><div class="grid" id="skel"></div></div>
-  </div></section>
-
-  <section id="how"><div class="wrap">
-    <h2 class="rv">Buying takes a minute</h2>
-    <div class="how-grid" style="margin-top:24px">
-      <div class="how-card rv"><span class="n">01</span><h3>Sign in</h3><p>One tap with Telegram, or with your Gmail / email. The same account works on the website and in the bot.</p><a href="#" id="howSignin">Sign in now →</a></div>
-      <div class="how-card rv d1"><span class="n">02</span><h3>Top up the wallet</h3><p>Add balance once — from ₹10 — and spend it on anything in the catalog. Prices are in USDT at ₹100 per USDT.</p></div>
-      <div class="how-card rv d2"><span class="n">03</span><h3>Get it in Telegram</h3><p>Your plan, key or link lands in the bot, and every order stays in your account history.</p><a href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">Open @TheCupponsStoreBot →</a></div>
-    </div>
-    <div class="banner rv"><div><h3>Stuck on something?</h3><p>Support is a real person on Telegram, not a ticket queue.</p></div><a class="btn" href="https://t.me/anup875" target="_blank" rel="noopener">Message support</a></div>
-  </div></section>
-</main>
-
-<footer><div class="wrap">
-  <span class="wordmark">cuppons<b>.</b></span>
-  <p>Prices and stock come from cupponsstore.shop and can change between refreshes — the price at checkout is the one that counts. Read a product's details before buying; plans differ in region, duration and activation steps.</p>
-  <p>All product names and logos belong to their respective owners.</p>
-</div></footer>
-
-<div class="ov" id="ovSheet"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
-<aside class="drawer" id="drawer" aria-label="Cart"></aside>
-<div class="ov" id="ovSign"><div class="sheet" id="signSheet" role="dialog" aria-modal="true"></div></div>
-
-<div class="toast" id="toast" role="status"><span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></span><span id="toastText"></span><button id="toastCart">View cart</button></div>
-
-<script>
-"use strict";
-const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
-const E=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const RATE=100, MIN_TOPUP=10;
-let cfg={}, P=[], cart={};
-try{cart=JSON.parse(localStorage.cupponsCart||"{}")}catch{}
-const saveCart=()=>{try{localStorage.cupponsCart=JSON.stringify(cart)}catch{}};
-const byKey=k=>P.find(p=>p.key===k);
-const cartCount=()=>Object.values(cart).reduce((a,b)=>a+b,0);
-const cartTotal=()=>Object.entries(cart).reduce((a,[k,q])=>{const p=byKey(k);return a+(p?p.usd*q:0)},0);
-
-/* ---------- price formatting (USDT first, INR second) ---------- */
-function fmtUSDT(u){u=+u||0;if(u<1){let s=u.toFixed(3).replace(/0+$/,"").replace(/\.$/,"");return s}return u.toFixed(2)}
-function fmtINR(u){const r=(+u||0)*RATE;if(r<100)return "₹"+r.toFixed(1);return "₹"+Math.round(r).toLocaleString("en-IN")}
-function priceHTML(u,cls){return `<span class="price"><b>${fmtUSDT(u)}</b> <small>USDT</small><span class="inr">${fmtINR(u)}</span></span>`}
-
-/* ---------- brand tiles: live /w/logo first, SVG/monogram fallback ---------- */
-const BRANDS=[
- ["spotify","Spotify","#121212","#1ED760",'<svg viewBox="0 0 24 24" fill="#1ED760"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.4 14.4a.7.7 0 0 1-.96.23c-2.63-1.6-5.94-1.97-9.83-1.08a.7.7 0 1 1-.31-1.36c4.3-.98 7.98-.55 10.96 1.25.33.2.44.63.14.96zm1.25-2.7a.87.87 0 0 1-1.2.29c-3-1.85-7.6-2.38-11.16-1.3a.87.87 0 1 1-.5-1.67c4.08-1.24 9.17-.63 12.68 1.48.41.25.54.79.18 1.2zm.13-2.82C14.5 8.85 9.7 8.68 6.6 9.62a1.05 1.05 0 1 1-.6-2.02c3.55-1.08 8.9-.88 12.4 1.35a1.05 1.05 0 0 1-1.02 1.93z"/></svg>'],
- ["chatgpt","ChatGPT","#10A37F","#FFFFFF",'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"><path d="M12 3l2.6 1.5L17 3l1.5 2.6L21 7l-1 2.8L21.5 12 20 14.8 21 17.5l-2.5 1.4L17 21.5 14.6 20 12 21.5 9.4 20 7 21.5 5.5 18.9 3 17.5l1-2.7L2.5 12 4 9.2 3 6.4l2.5-1.4L7 3l2.6 1.5L12 3z"/></svg>'],
- ["capcut","CapCut","#111114","#FFFFFF",null],
- ["claude","Claude","#D97757","#FFFFFF",'<svg viewBox="0 0 24 24" fill="#fff"><path d="M12 4l1.8 4.7L18.5 10l-4.7 1.8L12 16.5l-1.8-4.7L5.5 10l4.7-1.3L12 4zm0 12l.9 2.3 2.3.9-2.3.9L12 22.4l-.9-2.3-2.3-.9 2.3-.9L12 16z" opacity=".95"/></svg>'],
- ["apple music","Apple Music","#FA243C","#FFFFFF",'<svg viewBox="0 0 24 24" fill="#fff"><path d="M9 18.5A2.5 2.5 0 1 1 6.5 16c.4 0 .8.1 1.1.3V5l10-2v13a2.5 2.5 0 1 1-1.5-2.3V7.2L9 8.6v9.9z"/></svg>'],
- ["notion","Notion","#FFFFFF","#111114",'<svg viewBox="0 0 24 24" fill="#111114"><path d="M4 5h16v14H4z" opacity="0"/><text x="12" y="17" text-anchor="middle" font-size="15" font-weight="800" font-family="Sora,sans-serif">N</text></svg>'],
- ["crunchyroll","Crunchyroll","#F47521","#FFFFFF",null],
- ["nordvpn","NordVPN","#4687FF","#FFFFFF",null],
- ["surfshark","Surfshark","#1EBFBC","#FFFFFF",null],
- ["adobe","Adobe","#FA0F00","#FFFFFF",null],
- ["canva","Canva","#00C4CC","#FFFFFF",null],
- ["netflix","Netflix","#E50914","#FFFFFF",null],
- ["youtube","YouTube","#FF0000","#FFFFFF",null],
- ["duolingo","Duolingo","#58CC02","#FFFFFF",null],
- ["udemy","Udemy","#A435F0","#FFFFFF",null],
- ["Muse","Muse","#1C2B33","#FFFFFF",null],
- ["arize","Arize","#0F172A","#FFFFFF",null],
- ["meshy","Meshy","#6D28D9","#FFFFFF",null]
-];
-/* Brand logos: NEVER guess a brand from keywords. A brand-colour tile/SVG is
-   used ONLY when the product name itself contains that brand word; otherwise
-   the fallback is a neutral monogram tile. The live /w/logo/<id> image for
-   the exact product is always tried first (via JS-created <img>). */
-function brandOf(p){const n=(p.name||"").toLowerCase();
-  for(const b of BRANDS){if(n.includes(b[0]))return b}
-  return null}
-function monoOf(p){const w=(p.name||"?").trim().split(/\s+/);const t=(w[0][0]||"?")+(w[1]?w[1][0]:"");return {bg:"#2B2B31",fg:"#FFFFFF",glyph:`<span class="mono">${E(t.toUpperCase())}</span>`}}
-function fallbackInner(p){const b=brandOf(p);
-  if(b)return b[4]||`<span class="mono">${E(b[1][0])}</span>`;
-  return monoOf(p).glyph}
-function fallbackBg(p){const b=brandOf(p);return b?b[2]:"#2B2B31"}
-/* Returns a span whose content is the SAFE fallback (brand glyph only if the
-   name contains that brand, else neutral monogram). hydrateLogos() then tries
-   the live logo image with a JS-created <img> — no inline onerror anywhere. */
-function logoHTML(p,cls){const bg=fallbackBg(p);
-  const border=(bg==="#FFFFFF")?'border:1px solid var(--border);':"";
-  return `<span class="${cls} logo-slot" data-logo="${E(p.id)}" style="background:${bg};${border}">${fallbackInner(p)}</span>`}
-function hydrateLogos(root){(root||document).querySelectorAll(".logo-slot:not([data-hyd])").forEach(sp=>{
-  sp.dataset.hyd="1";
-  const img=document.createElement("img");
-  img.alt="";img.loading="lazy";img.style.cssText="width:100%;height:100%;object-fit:cover";
-  img.addEventListener("error",()=>{img.remove()});
-  img.addEventListener("load",()=>{sp.innerHTML="";sp.appendChild(img)});
-  img.src="/w/logo/"+sp.dataset.logo})}
-
-/* ---------- api ---------- */
-async function api(path,body){const o={credentials:"same-origin"};
-  if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-W":"1"};o.body=JSON.stringify(body)}
-  const r=await fetch("/w/api"+path,o);const j=await r.json().catch(()=>({}));
-  if(!r.ok||j.ok===false)throw Error(j.error||"Something went wrong. Try again.");return j}
-function stockLabel(p){if(p.stock<=0)return {cls:"out",txt:"Sold out"};
-  if(p.stock<=5)return {cls:"low",txt:`Only ${p.stock} left`};
-  return {cls:"",txt:"In stock"}}
-function maxQty(p){return Math.max(1,Math.min(p.stock,p.max||p.stock||1))}
-
-/* ---------- hero ---------- */
-const HERO_BRANDS=["spotify","chatgpt","capcut","claude","apple music","notion","crunchyroll","nordvpn","adobe"];
-function heroPick(brand){const inStock=P.filter(p=>p.stock>0);
-  let m=inStock.find(p=>(p.name||"").toLowerCase().includes(brand));
-  if(m)return m;
-  const catMap={spotify:"music",chatgpt:"ai",capcut:"video",claude:"ai","apple music":"music",notion:"software",crunchyroll:"stream",nordvpn:"vpn",adobe:"design"};
-  m=inStock.find(p=>((p.category||"")+" "+p.name).toLowerCase().includes(catMap[brand]||brand));
-  return m||inStock[0]}
-function renderHero(){const total=P.length,inStock=P.filter(p=>p.stock>0).length;
-  $("#stockEyebrow").textContent=`${inStock} of ${total} products in stock`;
-  countUp($("#statProducts"),total);countUp($("#statRate"),cfg.rate||RATE);countUp($("#statMin"),cfg.min_inr||MIN_TOPUP);
-  const tiles=HERO_BRANDS.map((b,i)=>{const p=heroPick(b);if(!p)return "";
-    return `<button class="tile" data-k="${E(p.key)}" style="--d:${6.4+i*0.4}s;background:${fallbackBg(p)}" aria-label="${E(p.name)}">${logoHTML(p,"")}<span class="chip">${fmtUSDT(p.usd)} <small>USDT</small></span></button>`}).join("");
-  $("#heroTiles").innerHTML=tiles;
-  hydrateLogos($("#heroTiles"));
-  $$("#heroTiles .tile").forEach(t=>{const p=byKey(t.dataset.k);if(!p)return;
-    t.onclick=()=>openSheet(p)})}
-function countUp(el,target){const t0=performance.now(),dur=1100;
-  const step=t=>{const k=Math.min(1,(t-t0-550)/dur);el.textContent=k<=0?"0":Math.round(target*(k<1?1-Math.pow(1-k,3):1)).toLocaleString("en-IN");if(k<1)requestAnimationFrame(step)};
-  requestAnimationFrame(step)}
-/* hero parallax */
-addEventListener("pointermove",e=>{if(matchMedia("(prefers-reduced-motion:reduce)").matches)return;
-  $$("#heroTiles .tile").forEach((t,i)=>{const depth=6+(i%3)*6;const x=(e.clientX/innerWidth-.5)*depth,y=(e.clientY/innerHeight-.5)*depth;
-    t.style.setProperty("--px",x.toFixed(1));t.style.setProperty("--py",y.toFixed(1))})},{passive:true});
-
-/* ---------- marquee: 18 cheapest in-stock, one per brand ---------- */
-function renderMarquee(){const seen=new Set(),items=[];
-  [...P].filter(p=>p.stock>0).sort((a,b)=>a.usd-b.usd).forEach(p=>{const key=(brandOf(p)?brandOf(p)[1]:p.name.split(" ")[0]).toLowerCase();
-    if(seen.has(key))return;seen.add(key);items.push(p)});
-  const list=items.slice(0,18);
-  const html=list.map(p=>`<span class="mq-item">${logoHTML(p,"lg")}<span><b>${E(p.name)}</b><span>${fmtUSDT(p.usd)} USDT · in stock</span></span></span>`).join("");
-  $("#mqTrack").innerHTML=html+html;hydrateLogos($("#mqTrack"))}
-
-/* ---------- catalog ---------- */
-const CATS=[["All",null],["AI tools",["ai","gpt","chat","claude","gemini","midjourney","openai","copilot"]],
- ["Streaming & music",["stream","music","spotify","netflix","prime","youtube","apple","crunchyroll","disney","hulu"]],
- ["Design & video",["design","video","canva","capcut","adobe","figma","premiere"]],
- ["Software",["software","office","windows","key","license","notion","productivity"]],
- ["Learning",["learn","udemy","duolingo","course","education","skill"]],
- ["VPN",["vpn","nord","surfshark","express"]],["More",null]];
-let curCat="All",curQ="",curSort="featured",stockOnly=false;
-function catOf(p){const hay=((p.category||"")+" "+p.name).toLowerCase();
-  for(const [name,keys] of CATS){if(!keys)continue;if(keys.some(k=>hay.includes(k)))return name}
-  return "More"}
-function renderChips(){$("#chips").innerHTML=CATS.map(([n])=>`<button class="chip ${n===curCat?"on":""}" data-cat="${E(n)}">${E(n)}</button>`).join("")+
-  `<button class="chip toggle ${stockOnly?"on":""}" id="stockToggle"><span class="tdot"></span>In stock only</button>`;
-  $$("#chips .chip[data-cat]").forEach(c=>c.onclick=()=>{curCat=c.dataset.cat;renderChips();renderGrid()});
-  $("#stockToggle").onclick=()=>{stockOnly=!stockOnly;renderChips();renderGrid()}}
-function filtered(){let l=P.filter(p=>(!stockOnly||p.stock>0)&&(!curQ||p.name.toLowerCase().includes(curQ))&&
-    (curCat==="All"||catOf(p)===curCat));
-  if(curSort==="lo")l=[...l].sort((a,b)=>a.usd-b.usd);
-  else if(curSort==="hi")l=[...l].sort((a,b)=>b.usd-a.usd);
-  else if(curSort==="az")l=[...l].sort((a,b)=>a.name.localeCompare(b.name));
-  else l=[...l].sort((a,b)=>(a.stock<=0)-(b.stock<=0)||a.name.localeCompare(b.name));
-  return l}
-function cardHTML(p){const s=stockLabel(p),q=cart[p.key]||0;
-  const action=p.stock<=0?`<span class="add-btn sold">Sold out</span>`:
-    q>0?`<span class="stepper"><button data-dec="${E(p.key)}" aria-label="Less">−</button><span>${q}</span><button data-inc="${E(p.key)}" aria-label="More">+</button></span>`:
-    `<button class="add-btn" data-add="${E(p.key)}">Add</button>`;
-  return `<article class="card ${p.stock<=0?"soldout":""}" data-k="${E(p.key)}" data-open="${E(p.key)}">
-    ${logoHTML(p,"lg")}<span class="cat">${E(p.category||catOf(p))}</span><h3>${E(p.name)}</h3>
-    <span class="stock ${s.cls}"><i></i>${s.txt}</span>
-    <div class="foot">${priceHTML(p.usd)}${action}</div></article>`}
-function renderGrid(){const l=filtered();
-  $("#prodCount").textContent=`${l.length} of ${P.length} products`;
-  const g=$("#grid");
-  if(!l.length){g.innerHTML=`<div class="empty"><h3>Nothing matches that</h3><p>Try a different search or category.</p><button class="btn btn-dark" id="clearF">Clear filters</button></div>`;
-    $("#clearF").onclick=()=>{curQ="";curCat="All";stockOnly=false;$("#q").value="";renderChips();renderGrid()};return}
-  g.innerHTML=`<div class="grid">${l.map(cardHTML).join("")}</div>`;
-  hydrateLogos(g);
-  $$("#grid .card").forEach(c=>{c.addEventListener("pointermove",e=>{const r=c.getBoundingClientRect();
-    c.style.setProperty("--mx",((e.clientX-r.left)/r.width*100)+"%");c.style.setProperty("--my",((e.clientY-r.top)/r.height*100)+"%")});
-    c.addEventListener("click",e=>{const add=e.target.closest("[data-add]"),inc=e.target.closest("[data-inc]"),dec=e.target.closest("[data-dec]");
-      if(add){e.stopPropagation();addToCart(byKey(add.dataset.add),add);return}
-      if(inc){e.stopPropagation();changeQty(inc.dataset.inc,1);return}
-      if(dec){e.stopPropagation();changeQty(dec.dataset.dec,-1);return}
-      openSheet(byKey(c.dataset.open))})})}
-function renderSkeletons(){$("#skel").innerHTML=Array.from({length:8},()=>`<div class="sk"></div>`).join("")}
-
-/* ---------- cart ---------- */
-function addToCart(p,src){if(!p||p.stock<1)return;
-  cart[p.key]=Math.min((cart[p.key]||0)+1,maxQty(p));saveCart();badgePop();renderGrid();renderDrawer();
-  showToast(`Added to cart · ${p.name}`)}
-function changeQty(k,d){const p=byKey(k);if(!p)return;
-  cart[k]=Math.min((cart[k]||0)+d,maxQty(p));if(cart[k]<=0)delete cart[k];
-  saveCart();badgePop();renderGrid();renderDrawer()}
-function badgePop(){const b=$("#cartBadge"),n=cartCount();
-  b.hidden=n===0;b.textContent=n;b.classList.remove("pop");void b.offsetWidth;b.classList.add("pop")}
-let toastT;
-function showToast(msg){$("#toastText").textContent=msg;const t=$("#toast");t.classList.remove("out");t.classList.add("on");
-  clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.add("out");t.classList.remove("on")},2800)}
-function renderDrawer(){const d=$("#drawer");const rows=Object.entries(cart).map(([k,q])=>[byKey(k),q]).filter(r=>r[0]);
-  const tot=cartTotal();
-  d.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><h3>Your cart</h3><button class="x" style="position:static" id="closeDrawer" aria-label="Close cart">✕</button></div>
-  <div class="body">${rows.length?rows.map(([p,q])=>`<div class="crow">${logoHTML(p,"lg")}<div style="flex:1;min-width:0"><b>${E(p.name)}</b><span>${fmtUSDT(p.usd)} USDT · ${fmtINR(p.usd)}</span></div>
-    <span class="stepper"><button data-dec="${E(p.key)}">−</button><span>${q}</span><button data-inc="${E(p.key)}">+</button></span></div>`).join(""):`
-    <div class="cart-empty"><div class="ic"><svg class="i" viewBox="0 0 24 24" style="width:28px;height:28px"><path d="M3 4h3l2 11h11l2-8H7"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg></div>
-    <h3 style="font-size:20px">Nothing here yet</h3><p>Add a plan from the catalog and it will show up here.</p>
-    <button class="btn btn-dark" id="browseBtn">Browse products</button></div>`}</div>
-  ${rows.length?`<div class="total"><span style="color:var(--dim)">Total</span><span class="price"><b>${fmtUSDT(tot)}</b> <small>USDT</small><span class="inr">${fmtINR(tot)}</span></span></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:16px" id="checkoutBtn">Checkout with wallet</button>
-  <a class="btn btn-light" style="width:100%;margin-top:10px" href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">Or buy in the Telegram bot</a>
-  <p class="note">Payment comes out of your shop wallet. Sign in first if you have not already.</p>
-  <button class="clear-cart" id="clearCart">Clear cart</button>`:""}`;
-  hydrateLogos(d);
-  const co=$("#checkoutBtn");if(co)co.onclick=doCheckout;
-  $("#closeDrawer").onclick=closeDrawer;
-  const br=$("#browseBtn");if(br)br.onclick=()=>{closeDrawer();location.hash="#shop"};
-  const cc=$("#clearCart");if(cc)cc.onclick=()=>{cart={};saveCart();badgePop();renderGrid();renderDrawer()};
-  $$("#drawer [data-inc]").forEach(b=>b.onclick=()=>changeQty(b.dataset.inc,1));
-  $$("#drawer [data-dec]").forEach(b=>b.onclick=()=>changeQty(b.dataset.dec,-1))}
-function openDrawer(){renderDrawer();$("#drawer").classList.remove("out");$("#drawer").classList.add("on")}
-function closeDrawer(){const d=$("#drawer");d.classList.add("out");setTimeout(()=>d.classList.remove("on","out"),300)}
-
-/* ---------- product sheet ---------- */
-function openSheet(p){if(!p)return;const s=stockLabel(p),q=cart[p.key]||0;
-  const desc=(p.desc||"Delivered to your Orders the moment you pay.").split(/(?<=[.!])\s+/).filter(Boolean).slice(0,4);
-  const action=p.stock<=0?`<a class="btn btn-light" href="#shop" id="sheetClose2">Check the shop</a>`:
-    q>0?`<span class="stepper" style="height:48px"><button data-dec="${E(p.key)}" style="width:44px;height:48px">−</button><span>${q}</span><button data-inc="${E(p.key)}" style="width:44px;height:48px">+</button></span><button class="btn btn-green" id="sheetCart">View cart</button>`:
-    `<button class="btn btn-dark" id="sheetAdd">Add to cart</button>`;
-  $("#sheet").innerHTML=`<div class="handle"></div><button class="x" data-close-sheet aria-label="Close">✕</button>
-    ${logoHTML(p,"lg")}<span class="cat" style="display:block;margin-top:14px">${E(p.category||catOf(p))}</span>
-    <h3>${E(p.name)}</h3><span class="stock ${s.cls}"><i></i>${s.cls==="out"?"Sold out right now":s.cls==="low"?`Only ${p.stock} left · ${p.stock} available`:`In stock · ${p.stock} available`}</span>
-    <ul class="desc">${desc.map(d=>`<li>${E(d)}</li>`).join("")}</ul>
-    <div class="foot">${priceHTML(p.usd)}<span style="display:flex;gap:8px">${action}</span></div>`;
-  $("#ovSheet").classList.add("on");
-  hydrateLogos($("#sheet"));
-  const add=$("#sheetAdd");if(add)add.onclick=()=>{addToCart(p,add);closeSheet()};
-  const vc=$("#sheetCart");if(vc)vc.onclick=()=>{closeSheet();openDrawer()};
-  const c2=$("#sheetClose2");if(c2)c2.onclick=closeSheet;
-  $$("#sheet [data-inc]").forEach(b=>b.onclick=()=>{changeQty(b.dataset.inc,1);openSheet(byKey(p.key))});
-  $$("#sheet [data-dec]").forEach(b=>b.onclick=()=>{changeQty(b.dataset.dec,-1);openSheet(byKey(p.key))})}
-function closeSheet(){const s=$("#sheet");s.classList.add("out");
-  setTimeout(()=>{$("#ovSheet").classList.remove("on");s.classList.remove("out")},260)}
-$("#ovSheet").addEventListener("click",e=>{if(e.target.id==="ovSheet"||e.target.closest("[data-close-sheet]"))closeSheet()});
-addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();closeDrawer();$("#ovSign").classList.remove("on")}});
-
-/* ---------- sign-in (REAL, in-page) ---------- */
-let me=null, tgTimer=null, fundTimer=null, fundTick=null;
-const stopTg=()=>{clearInterval(tgTimer);tgTimer=null};
-const stopFund=()=>{clearInterval(fundTimer);clearInterval(fundTick);fundTimer=null;fundTick=null};
-function updateHeader(){const b=$("#signinBtn");
-  if(me){b.innerHTML="";const t=document.createElement("span");t.textContent=`${me.name} · ${fmtUSDT(me.balance_usd)} USDT`;b.appendChild(t)}
-  else b.innerHTML=`<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>Sign in`}
-function signShell(inner){$("#signSheet").innerHTML=`<div class="handle"></div><button class="x" data-close-sign aria-label="Close">✕</button>`+inner}
-function openSign(){stopTg();stopFund();renderSignHome();$("#ovSign").classList.add("on")}
-function closeSign(){stopTg();stopFund();$("#ovSign").classList.remove("on")}
-function renderSignHome(){signShell(`
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Welcome back</h3>
-  <p style="color:var(--dim);margin-top:8px">One account for the website and the bot — same wallet, same orders, same delivery.</p>
-  <button class="sign-row tg" id="tgBtn">
-    <svg viewBox="0 0 24 24" width="28" height="28" fill="#fff"><path d="M21 4L3 11l6 2 2 7 3-4 5 4z"/></svg>
-    <span><b>Continue with Telegram</b><span>Confirm in the bot — no password to remember</span></span><span class="arr">→</span></button>
-  <button class="sign-row gm" id="emailBtn">
-    <svg viewBox="0 0 24 24" width="28" height="28"><path fill="#EA4335" d="M21 8.5 12 14 3 8.5V6l9 5.5L21 6v2.5z"/><path fill="#EA4335" d="M3 8.5 12 14v7l-9-2.5V8.5zm18 0L12 14v7l9-2.5V8.5z" opacity=".85"/></svg>
-    <span><b>Continue with email</b><span>Sign in or create an account with your email</span></span><span class="arr">→</span></button>
-  <div class="info-box"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;flex:none"><path d="M12 2l8 3v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V5l8-3z"/></svg><span>Your password never leaves this page except to the shop server itself, and Telegram confirmation happens inside Telegram.</span></div>
-  <p class="sign-foot">New here? Create an account with your email below, or <a href="https://t.me/TheCupponsStoreBot" target="_blank" rel="noopener">start in the bot</a></p>`);
-  $("#tgBtn").onclick=()=>tgLogin("login");
-  $("#emailBtn").onclick=renderEmailStep}
-async function tgLogin(mode){const err=()=>$("#signErr");
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Telegram sign-in</h3>
-  <p style="color:var(--dim);margin-top:8px">Opening Telegram… tap <b>Yes</b> in the bot to confirm. Waiting for your confirmation.</p>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-light" style="width:100%;margin-top:12px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=renderSignHome;
-  try{const r=await api("/tg/start",{mode});
-    window.open(r.url,"_blank");
-    stopTg();tgTimer=setInterval(async()=>{try{const s=await api("/tg/poll",{token:r.token});
-      if(s.status==="done"){stopTg();await afterSignIn(mode==="link"?"Telegram connected":"Signed in")}
-      else if(s.status==="denied"){stopTg();if(err())err().textContent="Cancelled in Telegram. Try again."}
-      else if(s.status==="expired"){stopTg();if(err())err().textContent="Link expired. Try again."}}catch{}},2000)}
-  catch(e){if(err())err().textContent=e.message}}
-async function afterSignIn(msg){try{me=(await api("/me")).me}catch{me=null}
-  updateHeader();closeSign();if(me)showToast(msg+" · "+me.name)}
-function renderEmailStep(){signShell(`
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Continue with email</h3>
-  <p style="color:var(--dim);margin-top:8px">Sign in or create an account with your email. No Google sign-in — just email and a password.</p>
-  <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com"></div>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="emGo">Continue</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=renderSignHome;
-  $("#em").focus();
-  $("#emGo").onclick=async()=>{const email=$("#em").value.trim(),eEl=$("#signErr");
-    try{const r=await api("/auth/check",{email});r.exists?renderPwStep(email):renderSignupStep(email,r.otp)}
-    catch(e){eEl.textContent=e.message}}}
-function renderPwStep(email){signShell(`
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Welcome back</h3>
-  <p style="color:var(--dim);margin-top:8px">${E(email)}</p>
-  <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"></div>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="pwGo">Sign in</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=renderEmailStep;
-  $("#pw").focus();
-  $("#pwGo").onclick=async()=>{const eEl=$("#signErr");
-    try{await api("/login",{email,password:$("#pw").value});await afterSignIn("Signed in")}
-    catch(e){eEl.textContent=e.message}}}
-function renderSignupStep(email){signShell(`
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Create your account</h3>
-  <p style="color:var(--dim);margin-top:8px">New here — ${E(email)}</p>
-  <div class="field"><label for="nm">Name</label><input id="nm" autocomplete="name"></div>
-  <div class="field"><label for="pw">Password (8+ characters)</label><input id="pw" type="password" autocomplete="new-password"></div>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="suGo">Create account</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=renderEmailStep;
-  $("#suGo").onclick=async()=>{const eEl=$("#signErr");
-    try{const r=await api("/signup",{email,name:$("#nm").value,password:$("#pw").value});
-      if(r.verify)renderOtpStep(email);else await afterSignIn("Account created")}
-    catch(e){eEl.textContent=e.message}}}
-function renderOtpStep(email){signShell(`
-  <span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Check your email</h3>
-  <p style="color:var(--dim);margin-top:8px">We sent a 6-digit code to ${E(email)}. It is valid for 10 minutes.</p>
-  <div class="otp-row" id="otpBox">${[0,1,2,3,4,5].map(i=>`<input maxlength="1" inputmode="numeric" aria-label="Digit ${i+1}">`).join("")}</div>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=renderEmailStep;
-  const boxes=$$("#otpBox input");
-  const run=async()=>{const code=boxes.map(b=>b.value).join("");
-    try{await api("/verify",{email,code});await afterSignIn("Verified")}
-    catch(e){$("#signErr").textContent=e.message}};
-  boxes.forEach((b,i)=>{b.addEventListener("input",()=>{b.value=b.value.replace(/\D/g,"");
-      if(b.value&&boxes[i+1])boxes[i+1].focus();
-      if(boxes.every(x=>x.value))run()});
-    b.addEventListener("keydown",e=>{if(e.key==="Backspace"&&!b.value&&boxes[i-1])boxes[i-1].focus()});
-    b.addEventListener("paste",e=>{const t=(e.clipboardData.getData("text")||"").replace(/\D/g,"").slice(0,6);
-      if(t){e.preventDefault();boxes.forEach((x,j)=>x.value=t[j]||"");run()}})});
-  boxes[0].focus()}
-/* ---------- account view ---------- */
-function openAccount(){if(!me){openSign();return}
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">${E(me.name)}</h3>
-  <p style="color:var(--dim)">${E(me.email||"")}${me.telegram?" · Telegram connected":""}</p>
-  <div style="margin-top:16px"><span style="font-size:13px;color:var(--dim)">Wallet balance</span>
-  <div class="acct-bal">${fmtUSDT(me.balance_usd)} <small style="font-size:16px;color:var(--dim)">USDT</small></div>
-  <span style="color:var(--dim);font-size:14px">${fmtINR(me.balance_usd)} · spent ${fmtUSDT(me.spent_usd)} USDT</span></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:18px" id="acctFunds">Add funds</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="acctOrders">My orders</button>
-  ${me.telegram?"":`<button class="btn btn-light" style="width:100%;margin-top:10px" id="acctLink">Connect Telegram</button>`}
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="acctOut">Sign out</button>`);
-  $("#ovSign").classList.add("on");
-  $("#acctFunds").onclick=()=>openFunds();
-  $("#acctOrders").onclick=openOrders;
-  const lk=$("#acctLink");if(lk)lk.onclick=()=>tgLogin("link");
-  $("#acctOut").onclick=async()=>{try{await api("/logout",{})}catch{}me=null;updateHeader();closeSign();showToast("Signed out")}}
-/* ---------- orders view ---------- */
-async function openOrders(){if(!me){openSign();return}
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">My orders</h3>
-  <div id="ordList" style="margin-top:8px"><p style="color:var(--dim)">Loading…</p></div>
-  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
-  $("#backSign").onclick=openAccount;
-  $("#ovSign").classList.add("on");
-  try{const r=await api("/orders");const list=$("#ordList");if(!list)return;
-    if(!r.orders.length){list.innerHTML=`<div class="empty"><h3>No orders yet</h3><p>Your first order shows up here.</p></div>`;return}
-    list.innerHTML=r.orders.map(o=>`<div class="ord"><div style="display:flex;justify-content:space-between;gap:12px"><b>${E(o.name)} ×${o.quantity}</b><span class="price"><b>${fmtUSDT(o.usd)}</b> <small>USDT</small></span></div>
-    <span class="stock ${o.status==="failed"?"out":""}"><i></i>${E(o.status)} · ${E((o.created_at||"").slice(0,10))}</span>
-    ${o.items&&o.items.length?`<details style="margin-top:8px"><summary>Delivered items</summary>${o.items.map(t=>`<pre>${E(t)}</pre><button class="btn btn-light" style="padding:8px 14px" data-copy="${E(t)}">Copy</button>`).join("")}</details>`:""}</div>`).join("");
-    $$("#ordList [data-copy]").forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);showToast("Copied")}catch{showToast("Copy failed")}})}
-  catch(e){const l=$("#ordList");if(l)l.innerHTML=`<p class="err">${E(e.message)}</p>`}}
-/* ---------- add funds (real UPI QR) ---------- */
-async function openFunds(preInr){if(!me){openSign();return}
-  stopFund();
-  const lo=Math.max(10,Math.round(cfg.min_inr||MIN_TOPUP)),hi=Math.round(cfg.max_inr||50000);
-  const def=preInr||Math.max(lo,200);
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Add funds</h3>
-  <p style="color:var(--dim);margin-top:8px">UPI QR — scan with any UPI app. Balance is added in USDT at ₹100 per USDT.</p>
-  <div class="field"><label for="am">Amount (₹${lo.toLocaleString("en-IN")}–₹${hi.toLocaleString("en-IN")})</label><input id="am" type="number" inputmode="numeric" value="${def}"></div>
-  <div class="pill-row">${[100,500,1000,2000].filter(v=>v>=lo&&v<=hi).map(v=>`<button data-amt="${v}">₹${v}</button>`).join("")}</div>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:14px" id="mkQr">Generate QR</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back</button>`);
-  $("#ovSign").classList.add("on");
-  $("#backSign").onclick=openAccount;
-  $$("#signSheet [data-amt]").forEach(b=>b.onclick=()=>{$("#am").value=b.dataset.amt});
-  $("#mkQr").onclick=async()=>{const eEl=$("#signErr"),btn=$("#mkQr");btn.disabled=true;
-    try{const d=await api("/deposit",{inr:+$("#am").value});showQr(d)}
-    catch(e){eEl.textContent=e.message;btn.disabled=false}}}
-function showQr(d){let left=d.expires_in||600;const tot=left;
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Scan to pay</h3>
-  <div style="text-align:center;margin-top:8px"><span class="price"><b style="font-size:24px">₹${(+d.inr).toLocaleString("en-IN")}</b> <small>≈ ${fmtUSDT(d.usd)} USDT</small></span></div>
-  <div class="qr-box" id="qrBox"></div>
-  <p style="text-align:center;font-size:14px;color:var(--dim)">Expires in <b class="num" id="qrTime"></b> · Pay with any UPI app. We detect it automatically.</p>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-light" style="width:100%;margin-top:14px" id="backSign">← Back</button>`);
-  const img=document.createElement("img");img.alt="UPI QR code";
-  img.addEventListener("error",()=>{$("#signErr").textContent="Could not load the QR image. Try again."});
-  img.src=d.image;$("#qrBox").appendChild(img);
-  $("#backSign").onclick=()=>{stopFund();openAccount()};
-  const tick=()=>{if(left<=0){stopFund();$("#signErr").textContent="QR expired. Nothing was charged — generate a new one.";return}
-    const t=$("#qrTime");if(t)t.textContent=Math.floor(left/60)+":"+String(left%60).padStart(2,"0");left--};
-  tick();stopFund();fundTick=setInterval(tick,1000);
-  fundTimer=setInterval(async()=>{try{const s=await api("/deposit/"+encodeURIComponent(d.ref));
-    if(s.status==="paid"){stopFund();if(s.me)me=s.me;updateHeader();
-      signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-      <h3 style="font-size:30px;font-weight:800;margin-top:12px">₹${(+d.inr).toLocaleString("en-IN")} added</h3>
-      <p style="color:var(--dim);margin-top:8px">Your new balance is ${fmtUSDT(me?me.balance_usd:0)} USDT.</p>
-      <button class="btn btn-dark" style="width:100%;margin-top:16px" id="backSign">Done</button>`);
-      $("#backSign").onclick=()=>{closeSign();renderGrid()}}
-    else if(s.status==="closed"){stopFund();$("#signErr").textContent="Payment closed. Nothing was charged."}}catch{}},3000)}
-/* ---------- checkout (REAL, wallet) ---------- */
-const randHex=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
-async function doCheckout(){closeDrawer();
-  if(!me){openSign();showToast("Sign in to checkout");return}
-  const items=Object.entries(cart).map(([k,q])=>[byKey(k),q]).filter(r=>r[0]);
-  if(!items.length){showToast("Your cart is empty");return}
-  const tot=items.reduce((a,[p,q])=>a+p.usd*q,0);
-  signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-  <h3 style="font-size:30px;font-weight:800;margin-top:12px">Checkout</h3>
-  <p style="color:var(--dim);margin-top:8px">${items.length} item(s) · Total <b>${fmtUSDT(tot)} USDT</b> (${fmtINR(tot)}) · Wallet balance ${fmtUSDT(me.balance_usd)} USDT</p>
-  <div class="err" id="signErr"></div>
-  <button class="btn btn-dark" style="width:100%;margin-top:16px" id="payBtn">Pay ${fmtUSDT(tot)} USDT from wallet</button>
-  <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">← Back to cart</button>`);
-  $("#ovSign").classList.add("on");
-  $("#backSign").onclick=()=>{closeSign();openDrawer()};
-  $("#payBtn").onclick=async()=>{const btn=$("#payBtn"),eEl=$("#signErr");btn.disabled=true;btn.textContent="Processing…";
-    const bought=[];
-    try{for(const [p,q] of items){
-        const r=await api("/buy",{product:p.key,quantity:q,ref:randHex()});
-        bought.push(p.key);
-        if(r.balance_usd!=null&&me)me.balance_usd=r.balance_usd}
-      items.forEach(([p])=>delete cart[p.key]);saveCart();badgePop();renderGrid();renderDrawer();
-      signShell(`<span class="wordmark" style="font-size:18px">cuppons<b>.</b></span>
-      <h3 style="font-size:30px;font-weight:800;margin-top:12px">Order placed</h3>
-      <p style="color:var(--dim);margin-top:8px">Your items are in Orders. If an item needs delivery in Telegram, it also lands in the bot.</p>
-      <button class="btn btn-dark" style="width:100%;margin-top:16px" id="seeOrders">See my orders</button>
-      <button class="btn btn-light" style="width:100%;margin-top:10px" id="backSign">Continue shopping</button>`);
-      $("#seeOrders").onclick=openOrders;
-      $("#backSign").onclick=closeSign}
-    catch(e){const short=tot-(me?me.balance_usd:0);
-      if(short>0){eEl.textContent=`Not enough wallet balance — you are short ${fmtUSDT(short)} USDT (${fmtINR(short)}). Add funds to continue.`;
-        const fb=document.createElement("button");fb.className="btn btn-dark";fb.style.cssText="width:100%;margin-top:10px";
-        fb.textContent=`Add ₹${Math.ceil(short*RATE)} to wallet`;
-        fb.onclick=()=>openFunds(Math.ceil(short*RATE));
-        eEl.after(fb)}
-      else eEl.textContent=e.message;
-      btn.disabled=false;btn.textContent=`Pay ${fmtUSDT(tot)} USDT from wallet`}}}
-$("#ovSign").addEventListener("click",e=>{if(e.target.id==="ovSign"||e.target.closest("[data-close-sign]"))closeSign()});
-$("#signinBtn").onclick=()=>{me?openAccount():openSign()};
-$("#heroSignin").onclick=openSign;
-$("#howSignin").onclick=e=>{e.preventDefault();openSign()};
-$("#navOrders").onclick=e=>{e.preventDefault();openOrders()};
-$("#cartBtn").onclick=openDrawer;$("#toastCart").onclick=()=>{$("#toast").classList.remove("on");openDrawer()};
-
-/* ---------- boot ---------- */
-async function load(){renderSkeletons();
-  try{cfg=await api("/config");const r=await api("/products");P=r.products||[]}
-  catch(e){P=[];$("#grid").innerHTML=`<div class="empty"><h3>Catalog is offline</h3><p>${E(e.message)}</p><button class="btn btn-dark" id="retryLoad">Retry</button></div>`;
-    $("#retryLoad").onclick=()=>location.reload();return}
-  $("#updatedAt").textContent=new Date().toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-  renderHero();renderMarquee();renderChips();renderGrid();badgePop();
-  try{me=(await api("/me")).me}catch{me=null}
-  updateHeader();
-  const io=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){en.target.classList.add("in");io.unobserve(en.target)}}),{threshold:0.12});
-  $$(".rv").forEach(el=>io.observe(el))}
-$("#refreshBtn").onclick=async e=>{const b=e.currentTarget;b.innerHTML=`<span class="spin"></span> Refreshing…`;await load();b.textContent="↻ Refresh prices"};
-$("#q").addEventListener("input",e=>{curQ=e.target.value.toLowerCase().trim();renderGrid()});
-$("#sort").addEventListener("change",e=>{curSort=e.target.value;renderGrid()});
-addEventListener("scroll",()=>{$("#hdr").classList.toggle("scrolled",scrollY>12)},{passive:true});
-load();
-</script></body></html>
+    </footer>
+    <nav id="mobile" aria-label="Store">
+      <button data-act="home"><i data-icon="store"></i>Store</button>
+      <button data-act="saved"><i data-icon="heart"></i>Saved<b data-saved hidden></b></button>
+      <button data-act="orders"><i data-icon="package"></i>Orders</button>
+      <button data-act="wallet"><i data-icon="wallet"></i>Wallet</button>
+      <button data-act="cart"><i data-icon="shopping-cart"></i>Cart<b data-count hidden></b></button>
+    </nav>
+    <dialog aria-labelledby="dialog-title"><div id="panel"></div></dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>
