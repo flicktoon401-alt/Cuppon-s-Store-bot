@@ -2,6 +2,7 @@ services:
   - type: web
     name: cuppons-store-bot
     runtime: python
+    autoDeployTrigger: commit
     region: singapore   # Binance blocks US servers (451) - Singapore/Frankfurt work
     plan: free
     buildCommand: pip install -r requirements.txt

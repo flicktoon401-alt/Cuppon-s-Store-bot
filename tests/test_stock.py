@@ -97,8 +97,59 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main.markup(PRICE, KEY), PRICE)
         self.assertEqual(ra.total_for(p, 2), 2*PRICE)
         t, _ = main.product_screen(p, 1, 321)
-        self.assertIn("&lt;days&gt;", t)
+        self.assertNotIn("&lt;days&gt;", t)
+        self.assertNotIn("support", t.lower())
         self.assertEqual(await stock.catalog(fake_db({**PRODUCT, "active": False})), {})
+
+    async def test_description_shown_after_quantity_and_on_resume(self):
+        user = dict(tg_id=321, balance=50, pending_product_key=KEY, pending_qty=2)
+        cb = SimpleNamespace(from_user=SimpleNamespace(id=321), data=f"q:{KEY}:2", answer=AsyncMock())
+        state = AsyncMock()
+        state.get_data.return_value = {"key": KEY}
+        self.db.get_user.return_value = user
+        with patch.multiple(main, db=self.db, show=AsyncMock(), answer_in=AsyncMock()):
+            await main.cb_qty(cb, user, state)
+            await main.msg_custom_qty(SimpleNamespace(text="2", from_user=cb.from_user), state, user)
+            await main.cb_resume_buy(cb, user, state)
+            self.assertEqual(main.show.await_count, 2)
+            views = [call.args[1:3] for call in main.show.await_args_list]
+            views.append(main.answer_in.await_args.args[2:4])
+            for text, buttons in views:
+                self.assertIn("Terms of Service", text)
+                self.assertIn("30 &lt;days&gt; &amp; support", text)
+                self.assertIn("× 2", text)
+                pay = buttons.inline_keyboard[0][0]
+                self.assertIn("I Agree — Pay Now", pay.text)
+                self.assertTrue(pay.callback_data.startswith("buy:"))
+                self.assertEqual(buttons.inline_keyboard[-1][0].callback_data, f"pq:{KEY}:2")
+            self.assertFalse(any(c.args[1] == "/rpc/stock_buy" for c in self.db._req.await_args_list))
+
+    async def test_changed_description_requires_new_agreement(self):
+        p = (await stock.catalog(self.db))[KEY]
+        user = dict(tg_id=321, balance=50)
+        _, buttons = main.confirm_view(user, p, 1)
+        cb = SimpleNamespace(from_user=SimpleNamespace(id=321), answer=AsyncMock(),
+                             data=buttons.inline_keyboard[0][0].callback_data)
+        db = fake_db({**PRODUCT, "description": "Updated terms"})
+        with patch.multiple(main, db=db, show=AsyncMock()):
+            await main.cb_buy(cb, user)
+            self.assertIn("terms changed", main.show.await_args.args[1])
+            self.assertEqual([c.args[1] for c in db._req.await_args_list], ["/rpc/stock_list"])
+
+    async def test_description_and_existing_guide(self):
+        p = (await stock.catalog(self.db))[KEY]
+        with patch.dict(main.HOWTO, {KEY: "<b>Use once</b>"}):
+            text, _ = main.confirm_view({"tg_id": 321, "balance": 50}, p, 1)
+            self.assertIn("30 &lt;days&gt; &amp; support\n\n<b>Use once</b>", text)
+            p["raw"]["description"] = "Use once"
+            self.assertEqual(main.checkout_terms(p), "<b>Use once</b>")
+            p["raw"]["description"] = ""
+            self.assertEqual(main.checkout_terms(p), "<b>Use once</b>")
+        with patch.dict(main.HOWTO, {}, clear=True):
+            text, _ = main.confirm_view({"tg_id": 321, "balance": 50}, p, 1)
+            self.assertNotIn("Terms of Service", text)
+            supplier = dict(p, key="external", own=False, raw={"description": "Supplier metadata"})
+            self.assertEqual(main.checkout_terms(supplier), "")
 
     async def test_catalog_mixed_and_local_only(self):
         other = (await demo.products())["0"]

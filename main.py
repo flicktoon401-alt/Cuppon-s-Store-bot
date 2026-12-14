@@ -921,9 +921,6 @@ def product_screen(p: dict, n: int, uid: int):
     text = S.render("product", C.BOT_NAME, brand=brand_tag(p), name=esc(nice(p["name"])), tiers=tiers, price=rs(unit_price(p)), usdt=usdt(unit_price(p)),
                     stock=f"{p['stock']:,}", max=mx, qty=1, total=rs(markup(p["price"], key)))
 
-    if p.get("own") and p["raw"]["description"]:
-        text += "\n\n" + esc(p["raw"]["description"])
-
     def nb(label, cbd, style="primary"):
         return btn(label, cbd, style, icon="none")
 
@@ -1014,10 +1011,7 @@ async def msg_custom_qty(m: Message, state: FSMContext, dbuser: dict):
         return await retry_prompt(m, state, _plain(S.render("qty_max", C.BOT_NAME, n=p["max"])))
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * int(v), key):
         await remember_pending(m.from_user.id, p, int(v))
-    if HOWTO.get(key):
-        t, k = terms_view(p, int(v), m.from_user.id)
-    else:
-        t, k = confirm_view(dbuser, p, int(v))
+    t, k = confirm_view(dbuser, p, int(v))
     await answer_in(m, state, t, k)
 
 
@@ -1083,6 +1077,15 @@ async def cb_lang_set(cb: CallbackQuery, dbuser: dict, state: FSMContext):
 _quotes = {}
 
 
+def checkout_terms(p: dict) -> str:
+    """Show store descriptions as plain text alongside any formatted admin guide."""
+    guide = HOWTO.get(p["key"]) or ""
+    desc = ((p.get("raw") or {}).get("description") or "").strip() if p.get("own") else ""
+    if not desc or desc == _plain(guide):
+        return guide
+    return esc(desc) + ("\n\n" + guide if guide else "")
+
+
 def quote_button(uid, p, qty, total):
     now = time.monotonic()
     while _quotes:
@@ -1091,11 +1094,13 @@ def quote_button(uid, p, qty, total):
             break
         del _quotes[oldest]
     token = uuid.uuid4().hex
-    _quotes[token] = (now + 600, uid, p["key"], qty, total, HOWTO.get(p["key"]))
+    _quotes[token] = (now + 600, uid, p["key"], qty, total, checkout_terms(p))
     return "buy:" + token
 
 
 def confirm_view(user: dict, p: dict, qty: int):
+    if checkout_terms(p):
+        return terms_view(p, qty, user["tg_id"])
     est = markup(p["price"] * qty, p["key"])
     bal = Decimal(user["balance"])
     back = nav(f"pq:{p['key']}:{qty}")
@@ -1125,9 +1130,6 @@ async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
         return
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * qty, key):
         await remember_pending(cb.from_user.id, p, qty)
-    if HOWTO.get(key):  # product has terms / how-to: show them first, "I Agree" goes on to the payment
-        t, k = terms_view(p, qty, cb.from_user.id)
-        return await show(cb, t, k, KEEP)
     t, k = confirm_view(dbuser, p, qty)
     await show(cb, t, k, KEEP)
 
@@ -1139,7 +1141,7 @@ def terms_view(p: dict, qty: int, uid: int):
     """Terms of Service screen shown after the quantity is chosen and before paying."""
     key = p["key"]
     est = markup(p["price"] * qty, key)
-    text = (f"\U0001F4CB <b>Terms of Service</b>\n\n{RULE}\n{HOWTO[key]}\n{RULE}\n\n"
+    text = (f"\U0001F4CB <b>Terms of Service</b>\n\n{RULE}\n{checkout_terms(p)}\n{RULE}\n\n"
             f"<blockquote>{brand_tag(p)} {esc(nice(p['name']))} × {qty}\nTotal  <b>{both(est)}</b></blockquote>\n"
             "Tap <b>I Agree — Pay Now</b> to confirm.")
     k = kb([btn("I Agree — Pay Now", quote_button(uid, p, qty, est), "success", icon="check")], nav(f"pq:{key}:{qty}"))
@@ -1243,7 +1245,7 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
             return
 
         held = markup(p["price"] * qty, key)
-        if held != quoted or held <= 0 or terms != HOWTO.get(key):
+        if held != quoted or held <= 0 or terms != checkout_terms(p):
             _quotes.pop(token, None)
             return await show(cb, "Price or terms changed. Review the product before paying.",
                               kb([btn("Review product", f"pq:{key}:{qty}")], nav()), KEEP)
@@ -1458,8 +1460,7 @@ async def cb_resume_buy(cb: CallbackQuery, dbuser: dict, state: FSMContext):
         return await show(cb, S.render("unavailable", C.BOT_NAME), kb(nav("shop")))
     if info["short"] > 0:
         return await cb_dep(cb, state, fresh)
-    t, k = (terms_view(info["p"], info["qty"], cb.from_user.id) if HOWTO.get(info["p"]["key"])
-            else confirm_view(fresh, info["p"], info["qty"]))
+    t, k = confirm_view(fresh, info["p"], info["qty"])
     await show(cb, t, k, KEEP)
 
 
