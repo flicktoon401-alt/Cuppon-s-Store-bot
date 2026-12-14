@@ -1,4 +1,4 @@
-"""v56 website: premium storefront served by the bot's own web server.
+"""v58 website: premium storefront served by the bot's own web server.
 
 Same wallet, same prices, same supplier stock as the Telegram bot.
   /                     the website (web/index.html)
@@ -36,7 +36,9 @@ from weakref import WeakValueDictionary
 import httpx
 from aiohttp import web
 
+import bonus
 import config as C
+import payment_qr
 import theme as T
 from cupponhub import APIError
 from db import DBError
@@ -64,6 +66,11 @@ ctx = SimpleNamespace(
     rzp=None,
     rzp_enabled=lambda: False,
     rzp_verify=None,
+    render_qr=payment_qr.razorpay_png,
+    bpay=None,
+    pay_id="",
+    bp_lock=asyncio.Lock(),
+    deposit_receipt=None,
     deliver=None,
     spawn=None,
 )
@@ -384,6 +391,10 @@ def _pub(p: dict) -> dict:
     }
 
 
+def _binance_enabled():
+    return bool(ctx.bpay and ctx.pay_id and "USDT" in C.BINANCE_PAY_ASSETS)
+
+
 async def h_config(request):
     bot, me = await asyncio.gather(_bot_username(), _me(request, required=False))
     return _json(
@@ -395,7 +406,13 @@ async def h_config(request):
             "support": C.SUPPORT_USERNAME,
             "channel": C.JOIN_LINK,
             "rate": _num(RATE["inr"]),
-            "topup": bool(ctx.rzp_enabled()),
+            "topup": bool(ctx.rzp_enabled() or _binance_enabled()),
+            "upi": bool(ctx.rzp_enabled()),
+            "qr_minutes": C.RAZORPAY_EXPIRY_MIN,
+            "binance": _binance_enabled(),
+            "min_usdt": _num(C.MIN_DEPOSIT_BINANCE),
+            "max_usdt": _num(C.MAX_DEPOSIT_BINANCE),
+            "order_minutes": C.BINANCE_ORDER_LOOKBACK_MIN,
             "min_inr": _num(C.MIN_DEPOSIT_INR),
             "max_inr": _num(C.MAX_DEPOSIT_INR),
             "otp": smtp_ready(),
@@ -826,7 +843,7 @@ async def h_deposits(request):
                 datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")).timestamp() - time.time()
             )
             if left > 0 and row.get("invoice_url"):
-                d.update(image=row["invoice_url"], inr=_num(row["inr_amount"]), expires_in=left)
+                d.update(has_qr=True, inr=_num(row["inr_amount"]), expires_in=left)
             elif left <= 0:
                 d["status"] = "expired"
         history.append(d)
@@ -952,7 +969,10 @@ async def _buy_locked(me, key, qty, idem, quoted):
             with suppress(Exception):
                 await ctx.notify_admins(ctx.bot, f"Website supplier error {e.status}. Order {oid} refunded.")
         raise WErr(
-            409, "The supplier declined this order. The reservation was refunded.", refunded=True, refresh=True
+            409,
+            "The supplier declined this order. The reservation was refunded.",
+            refunded=True,
+            refresh=True,
         )
     except Exception:
         return await _flag_order(row, "Unconfirmed supplier response")
@@ -1004,6 +1024,8 @@ async def h_deposit(request):
         raise WErr(503, "Online top-up is not available right now. Contact support.")
     _limit(f"dep:{uid}", 6, 600)
     b = await _body(request)
+    if b.get("method", "upi") != "upi":
+        raise WErr(422, "Choose a valid payment method.")
     try:
         inr = Decimal(str(b.get("inr")))
         if not inr.is_finite() or inr != inr.to_integral_value():
@@ -1024,29 +1046,136 @@ async def h_deposit(request):
         p_usd=usd,
         p_exp=datetime.fromtimestamp(expires, timezone.utc).isoformat(),
     )
+    qr = {}
     try:
         qr = await ctx.rzp.create_qr(
             inr, ref, C.BOT_NAME, f"Wallet top-up {uid}", expires, {"tg_id": str(uid), "src": "web"}
         )
-        if not qr.get("id") or not str(qr.get("image_url", "")).startswith("https://"):
-            raise ValueError("Missing Razorpay payment image")
+        if not qr.get("id"):
+            raise ValueError("Missing Razorpay invoice")
+        image = payment_qr.image_uri(await ctx.render_qr(qr, inr))
+        await ctx.db.update_deposit(ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": image})
     except Exception:
         log.exception("web razorpay QR failed")
+        if qr.get("id"):
+            with suppress(Exception):
+                await ctx.rzp.close_qr(qr["id"])
         await ctx.db.update_deposit(ref, {"status": "failed"})
         raise WErr(502, "Could not create the payment QR. Please try again.")
-    await ctx.db.update_deposit(
-        ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": qr.get("image_url")}
-    )
     return _json(
         {
             "ok": True,
             "ref": ref,
-            "image": qr.get("image_url"),
+            "image": image,
             "inr": _num(inr),
             "usd": _num(usd),
-            "expires_in": C.RAZORPAY_EXPIRY_MIN * 60,
+            "expires_in": max(0, int(expires - time.time())),
         }
     )
+
+
+async def h_deposit_qr(request):
+    me = await _me(request)
+    _limit(f"qr:{me['uid']}", 15, 60)
+    d = await ctx.db.get_deposit(request.match_info["ref"])
+    if not d or d["tg_id"] != me["uid"] or d["method"] != "razorpay":
+        raise WErr(404, "Payment not found.")
+    if d["credited"] or d["status"] != "waiting" or not d.get("expires_at"):
+        raise WErr(409, "Payment closed. Refresh your wallet.")
+    expiry = datetime.fromisoformat(d["expires_at"].replace("Z", "+00:00")).timestamp()
+    if expiry <= time.time():
+        raise WErr(409, "This QR has expired.")
+    image = d.get("invoice_url") or ""
+    if not image.startswith(payment_qr.PNG_PREFIX):
+        # Also clean up old, still-active v55–57 gateway posters when resumed.
+        try:
+            raw = await ctx.render_qr({"image_url": image}, Decimal(str(d["inr_amount"])))
+            image = payment_qr.image_uri(raw)
+        except Exception:
+            raise WErr(502, "Unable to load this QR. Check your wallet or contact support.")
+    return _json(
+        {
+            "ok": True,
+            "ref": d["payment_ref"],
+            "image": image,
+            "expires_in": max(0, int(expiry - time.time())),
+            "inr": _num(d["inr_amount"]),
+        }
+    )
+
+
+async def h_binance(request):
+    me = await _me(request)
+    uid = me["uid"]
+    if C.MAINTENANCE and not ctx.is_admin(uid):
+        raise WErr(503, "Payments are paused for maintenance.")
+    if not _binance_enabled():
+        raise WErr(503, "Binance Pay is unavailable.")
+    body = await _body(request)
+    value = str(body.get("usdt", ""))
+    if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value):
+        raise WErr(422, "Enter a USDT amount with up to six decimal places.")
+    expected = Decimal(value)
+    if not (0 < expected and C.MIN_DEPOSIT_BINANCE <= expected <= C.MAX_DEPOSIT_BINANCE):
+        raise WErr(422, f"Enter {C.MIN_DEPOSIT_BINANCE} to {C.MAX_DEPOSIT_BINANCE} USDT.")
+    if "order_id" not in body:
+        _limit(f"bp-start:{uid}", 12, 600)
+        try:
+            ready = await _rpc("credit_binance", p_uid=uid)
+        except DBError:
+            log.exception("Binance Pay unavailable. Check upgrade_v58.sql.")
+            raise WErr(503, "Binance Pay is temporarily unavailable. Please contact support.")
+        if not ready or not ready.get("ready"):
+            raise WErr(503, "Binance Pay is temporarily unavailable.")
+        return _json({"ok": True, "pay_id": ctx.pay_id, "usdt": _num(expected)})
+
+    _limit(f"bp-check:{uid}", 6, 600)
+    _limit(f"bp-ip:{_ip(request)}", 20, 600)
+    oid = str(body.get("order_id", "")).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", oid):
+        raise WErr(422, "Copy the Order ID from Binance Pay history.")
+    now = int(time.time() * 1000)
+    cutoff = now - C.BINANCE_ORDER_LOOKBACK_MIN * 60000
+    try:
+        transfers = await asyncio.wait_for(ctx.bpay.incoming(cutoff, {"USDT"}), timeout=20)
+    except Exception:
+        log.warning("Binance Pay history unavailable")
+        raise WErr(503, "Binance could not confirm the transfer. Retry the same ID in a minute.")
+    # Binance may show a different orderId and transactionId. Match an exact returned
+    # identifier, then always claim the primary transaction ID used by the bot.
+    matches = [
+        t
+        for t in transfers
+        if t.get("id")
+        and t.get("asset") == "USDT"
+        and cutoff <= t["ts"] <= now + 60000
+        and oid in (t.get("ids") or [t["id"]])
+    ]
+    if len(matches) != 1:
+        raise WErr(422, "No matching recent payment. Check the Order ID or retry in a minute.")
+    tx = matches[0]
+    amount = tx["amount"]
+    if not amount.is_finite() or amount != expected:
+        raise WErr(422, "The amount does not match. Enter the exact USDT amount sent.")
+    ref = f"DPB{uuid.uuid4().hex[:16].upper()}"
+    used = "This payment has already been claimed. Check your wallet."
+    async with ctx.bp_lock:
+        if await ctx.db.get_deposit_by_utr(tx["id"]):
+            raise WErr(409, used)
+        bon = await bonus.take(ctx.db, uid, amount * RATE["inr"])
+        try:
+            result = await _rpc(
+                "credit_binance", p_uid=uid, p_ref=ref, p_utr=tx["id"], p_usd=amount, p_bonus=bon
+            )
+        except Exception as exc:
+            if bon and not await ctx.db.get_deposit(ref):
+                await bonus.give_back(ctx.db, uid)
+            if isinstance(exc, DBError) and "23505" in str(exc):
+                raise WErr(409, used) from exc
+            raise
+    if ctx.deposit_receipt:
+        ctx.spawn(ctx.deposit_receipt(ctx.bot, result["deposit"], ref, Decimal(str(result["balance"])), bon))
+    return _json({"ok": True, "status": "paid", "me": _me_json(await _me(request)), "ref": ref})
 
 
 async def h_deposit_status(request):
@@ -1180,6 +1309,7 @@ def setup(app: web.Application, **deps):
     r.add_get("/deposits", h_deposits)
     r.add_get("/checkout/{ref}", h_checkout_status)
     r.add_get("/deposit/{ref}", h_deposit_status)
+    r.add_get("/deposit/{ref}/qr", h_deposit_qr)
     for path, h in (
         ("/auth/check", h_auth_check),
         ("/tg/start", h_tg_start),
@@ -1192,6 +1322,7 @@ def setup(app: web.Application, **deps):
         ("/logout", h_logout),
         ("/buy", h_buy),
         ("/deposit", h_deposit),
+        ("/binance", h_binance),
     ):
         r.add_post(path, h)
     app.add_subapp("/w/api", sub)

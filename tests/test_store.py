@@ -1,6 +1,7 @@
 """Offline HTTP integration tests. Uses isolated test credits and simulated external services."""
 
 import asyncio
+import time
 import unittest
 from decimal import Decimal
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp.test_utils import AioHTTPTestCase
 
 import demo
+import payment_qr
 import website as store
 from cupponhub import APIError, APIUncertain
 
@@ -33,7 +35,9 @@ class StoreTests(AioHTTPTestCase):
         return body
 
     async def signup(self, name="test"):
-        await self.post("signup", {"name": name, "email": name + "@example.invalid", "password": "sample-only"})
+        await self.post(
+            "signup", {"name": name, "email": name + "@example.invalid", "password": "sample-only"}
+        )
 
     def line(self, **extra):
         return {"ref": "test-reference", "product": "0", "quantity": 1, "unit_usd": "4.990000", **extra}
@@ -122,8 +126,11 @@ class StoreTests(AioHTTPTestCase):
     async def test_qr_status_and_amount(self):
         await self.signup()
         store.ctx.rzp_enabled = lambda: True
+        store.ctx.render_qr = payment_qr.razorpay_png
         store.ctx.rzp = SimpleNamespace(
-            create_qr=AsyncMock(return_value={"id": "qr", "image_url": "https://example.invalid/image"})
+            create_qr=AsyncMock(
+                return_value={"id": "qr", "image_content": "upi://pay?pa=demo@invalid&am=180&cu=INR"}
+            )
         )
         db = store.ctx.db
         db.expire_upi = AsyncMock()
@@ -133,6 +140,7 @@ class StoreTests(AioHTTPTestCase):
         await self.post("deposit", {"inr": "NaN"}, 422)
         with patch.object(store, "_rpc", AsyncMock()) as rpc:
             result = await self.post("deposit", {"inr": 180})
+            self.assertTrue(result["image"].startswith(payment_qr.PNG_PREFIX))
             self.assertEqual(result["usd"], 2)
             self.assertEqual(rpc.await_args.kwargs["p_uid"], -1)
         ref = result["ref"]
@@ -147,6 +155,91 @@ class StoreTests(AioHTTPTestCase):
         )
         self.assertEqual((await self.get("deposit/" + ref))["status"], "paid")
         store.ctx.rzp_verify.assert_awaited_once()
+
+    async def test_resume_qr_only_for_owner_and_before_expiry(self):
+        await self.signup()
+        result = await self.post("deposit", {"inr": 280})
+        path = "deposit/" + result["ref"] + "/qr"
+        row = store.ctx.db.deposits[0]
+        self.assertEqual((await self.get(path))["image"], result["image"])
+        row["invoice_url"] = "https://rzp.io/i/legacy"
+        history = (await self.get("deposits"))["deposits"][0]
+        self.assertTrue(history["has_qr"])
+        self.assertNotIn("image", history)
+        self.assertTrue((await self.get(path))["image"].startswith(payment_qr.PNG_PREFIX))
+        row["tg_id"] = 100
+        await self.get(path, 404)
+        row["tg_id"] = -1
+        row["credited"] = True
+        await self.get(path, 409)
+        row.update(credited=False, expires_at="2020-01-01T00:00:00+00:00")
+        await self.get(path, 409)
+
+    async def test_no_poster_on_decode_failure(self):
+        await self.signup()
+        store.ctx.render_qr = AsyncMock(side_effect=ValueError("no valid code"))
+        store.ctx.rzp.close_qr = AsyncMock()
+        with self.assertLogs("website", level="ERROR"):
+            data = await self.post("deposit", {"inr": 180}, 502)
+        self.assertNotIn("image", data)
+        self.assertEqual(store.ctx.db.deposits[0]["status"], "failed")
+        store.ctx.rzp.close_qr.assert_awaited_once()
+
+    async def test_binance_can_run_alone(self):
+        await self.post("binance", {"usdt": "10"}, 401)
+        await self.signup()
+        store.ctx.rzp_enabled = lambda: False
+        cfg = await self.get("config")
+        self.assertTrue(cfg["binance"] and cfg["topup"] and not cfg["upi"])
+        self.assertNotIn("pay_id", cfg)
+        await self.post("deposit", {"inr": "100"}, 503)
+        self.assertEqual((await self.post("binance", {"usdt": "10"}))["pay_id"], "DEMO-ONLY")
+        self.assertEqual(store.ctx.db.deposits, [])
+        with patch.object(store.C, "MAINTENANCE", True):
+            await self.post("binance", {"usdt": "10"}, 503)
+        store.ctx.bpay = None
+        await self.post("binance", {"usdt": "10"}, 503)
+        self.assertFalse((await self.get("config"))["topup"])
+
+    async def test_binance_verification_and_duplicate_ids(self):
+        await self.signup()
+        tx = dict(
+            id="PRIMARY-123",
+            ids=["PRIMARY-123", "DISPLAY-123"],
+            amount=Decimal("5.70"),
+            ts=int(time.time() * 1000),
+            asset="USDT",
+        )
+        store.ctx.bpay.incoming = AsyncMock(return_value=[tx])
+        submission = {"usdt": "5.70", "order_id": "DISPLAY-123"}
+        await self.post("binance", dict(submission, usdt="10"), 422)
+        await self.post("binance", dict(submission, order_id="WRONG-123"), 422)
+        result = await self.post("binance", submission)
+        self.assertEqual(result["me"]["balance_usd"], 55.70)
+        await self.post("binance", dict(submission, order_id="PRIMARY-123"), 409)
+        await self.post("binance", submission, 409)
+        self.assertEqual(len(store.ctx.db.deposits), 1)
+        self.assertEqual(store.ctx.db.deposits[0]["utr"], "PRIMARY-123")
+        self.assertEqual((await self.get("me"))["me"]["balance_usd"], 55.70)
+
+    async def test_binance_rejects_invalid_and_stale(self):
+        await self.signup()
+        for v in ("NaN", "-1", "0", "1e1", "5.0000001", "99999999"):
+            await self.post("binance", {"usdt": v}, 422)
+        submission = dict(usdt="10", order_id="DISPLAY-123")
+        tx = dict(id="DISPLAY-123", amount=Decimal("10"), ts=1, asset="USDT")
+        store.ctx.bpay.incoming = AsyncMock(return_value=[tx])
+        await self.post("binance", submission, 422)
+        tx.update(ts=int(time.time() * 1000), asset="ETH")
+        await self.post("binance", submission, 422)
+        store.ctx.bpay.incoming = AsyncMock(side_effect=TimeoutError)
+        with self.assertLogs("website", level="WARNING"):
+            await self.post("binance", submission, 503)
+        for _ in range(3):
+            await self.post("binance", dict(submission, order_id="!!!"), 422)
+        await self.post("binance", submission, 429)
+        self.assertEqual(store.ctx.db.deposits, [])
+        self.assertEqual((await self.get("me"))["me"]["balance_usd"], 50)
 
     async def test_catalog_and_routes(self):
         self.assertEqual((await self.client.get("/health")).status, 200)

@@ -39,9 +39,26 @@ export const dialog = $('dialog');
 let timer,
   generation = 0;
 export const current = () => generation;
+let cleanup;
+export function onPanelExit(fn) {
+  cleanup = fn;
+}
+function disposePanel() {
+  cleanup?.();
+  cleanup = undefined;
+}
+export function fly(button, target) {
+  const rect = button.getBoundingClientRect();
+  window.dispatchEvent(
+    new CustomEvent('store-flight', {
+      detail: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, target },
+    }),
+  );
+}
 export function close() {
   if (dialog.dataset.busy) return;
   ++generation;
+  disposePanel();
   dialog.close();
   $('#panel').replaceChildren();
 }
@@ -62,6 +79,7 @@ dialog.addEventListener('click', (event) => {
 actions.close = close;
 export function panel(title, html, drawer = false) {
   ++generation;
+  disposePanel();
   dialog.classList.toggle('drawer', drawer);
   $('#panel').innerHTML = `<div class="panel-top"><h2 id="dialog-title" tabindex="-1">${esc(title)}</h2>
     <button class="square" data-act="close" aria-label="Close">${icon('x')}</button></div>

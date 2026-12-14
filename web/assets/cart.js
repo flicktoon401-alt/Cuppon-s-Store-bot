@@ -13,6 +13,7 @@ import {
   setUser,
   read,
   save,
+  fly,
   logo,
   product,
   price,
@@ -71,6 +72,7 @@ function change(button, delta) {
   const p = product(key),
     q = cart.get(key) || 0;
   if (delta > 0 && (!canBuy(p) || q >= p.max)) return error('Maximum quantity reached.');
+  if (delta > 0 && !dialog.open) fly(button, 'cart');
   if (q + delta > 0) cart.set(key, q + delta);
   else cart.delete(key);
   refs.delete(key);
@@ -155,7 +157,7 @@ async function review() {
     }
     <button class="text" data-act="cart">Back to cart</button>`,
   );
-  actions.fundShort = () => actions.fund(Math.ceil(short * state.rate), review);
+  actions.fundShort = () => actions.fund(short, review);
   actions.pay = () => pay(lines, me.id);
 }
 async function pay(lines, uid) {

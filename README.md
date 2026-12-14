@@ -1,8 +1,14 @@
-# Cuppons Store v57 — Telegram bot and storefront
+# Cuppons Store v58 — Telegram bot and storefront
 
-**Already on v56?** Deploy the updated `web/` folder. No database or bot changes are required for this release.
+The web wallet supports Razorpay UPI and Binance Pay. React and Motion add an animated storefront, cart feedback and payment transitions. The compiled browser assets are included.
 
-**Upgrading from v55?** Run `upgrade_v56.sql` in Supabase before deploying the code. For fresh installations run `schema.sql`. [Setup guide and local demo](DEPLOY.md).
+| Current Supabase setup | Run in the SQL Editor before deploying |
+| --- | --- |
+| v56 or v57 | [upgrade_v58.sql](upgrade_v58.sql) |
+| v55 | [upgrade_v56.sql](upgrade_v56.sql) followed by [upgrade_v58.sql](upgrade_v58.sql) |
+| Fresh installation | [schema.sql](schema.sql) |
+
+Deploy the full project with the updated Python requirements. See [payment settings, setup and local demo](DEPLOY.md).
 
 Aiogram 3 · Supabase · Render (webhook) · Colored inline buttons
 
@@ -299,13 +305,13 @@ Tap below to buy now, or stop future alerts.
 - Group clean-up: bot deletes "X joined", "X left" and "pinned a message" lines (Settings -> Clean group join/leave messages). Bot must be group admin with "Delete messages" (and "Pin messages" for pinning).
 
 
-## v57 website
+## v58 website
 Bot ke **usi server** par website chalti hai: `https://<your-app>.onrender.com/`. Wallet, prices (markup), live stock, supplier purchase, referral aur group feed sab bot jaisa hi hai.
 Files: `website.py` (backend `/w/api/*`) · `web/index.html` aur `web/assets/` (storefront) · bot me **Open Website** button (ab normal link, browser me khulta hai, Mini App nahi).
 
 **Setup**
-1. Existing v55 database par Supabase SQL Editor mein `upgrade_v56.sql` run karein. Fresh installation par `schema.sql` run karein.
-2. Deploy karo. Webhook mode zaroori hai (`RENDER_EXTERNAL_URL` / `WEBHOOK_BASE_URL`, HTTPS). Koi naya pip package nahi.
+1. Supabase setup ke hisaab se upar wali table mein diya SQL run karein.
+2. Deploy karo. Webhook mode zaroori hai (`RENDER_EXTERNAL_URL` / `WEBHOOK_BASE_URL`, HTTPS). Updated `requirements.txt` install karein.
 3. **Telegram login**: ab BotFather `/setdomain` ki zarurat nahi. Website "Continue with Telegram" par one-time link banati hai, bot me user **Start → Yes, it's me** dabata hai, aur website apne aap sign in ho jati hai.
 4. **Bot ka website button**: HTTPS URL hote hi bot ke home me **Open Website** (green) aa jata hai. Site browser me khulti hai; wahan "Continue with Telegram" se login hota hai. Naam badalna / hide karna: Admin → Customize bot → Home → Buttons.
 5. (Optional) **Email verification code**: `SMTP_HOST`, `SMTP_PORT` (465), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. Set na ho to sign-up bina code ke chalta hai.
@@ -314,7 +320,7 @@ Files: `website.py` (backend `/w/api/*`) · `web/index.html` aur `web/assets/` (
 **Kaise chalta hai**
 - **Email account** ka alag wallet hota hai (`users` table me negative id). Telegram connect karte hi wallet, orders aur deposits real Telegram id par move ho jate hain, aur bot me wahi balance dikhta hai.
 - **Login ka tarika**: pehle email poochta hai. Email purani hai to sirf password, nayi hai to naam + password (SMTP set ho to 6-digit code). Ya **Continue with Telegram** (bot me confirm). Telegram login = bot wala hi account / wallet, seedha.
-- **Add funds** (website): Razorpay UPI QR, auto-verify, bot jaisi hi deposit entry (admin alert, group feed bhi). Crypto (CCPayment) deposit abhi sirf bot me hai.
+- Website par **Wallet → Add funds** mein UPI QR ya Binance Pay chunein. Checkout mein balance kam ho to wahin se add funds khulta hai. CCPayment bot mein available hai.
 - Cart mein quantities check karke Checkout dabayein. Delivery **My orders** mein milegi. Telegram-linked accounts ko bot mein bhi delivery aati hai.
 - Search, category filters, availability, sorting aur saved products storefront mein hain. Cart aur saved items isi browser mein rehte hain.
 - Local brand icons ke saath admin-uploaded logos, supplier images aur `logos/` folder supported hain. Unknown logos ke liye fallback hai.
