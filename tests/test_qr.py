@@ -46,3 +46,13 @@ class QrTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(qr, "_download", AsyncMock(return_value=image)):
                 with self.assertRaises(ValueError):
                     await qr.razorpay_png({"image_url": "https://rzp.io/i/demo"}, Decimal("150"))
+
+    def test_telegram_photo_preserves_payment_after_compression(self):
+        clean = qr.png(self.payload)
+        photo = Image.open(io.BytesIO(qr.telegram_png(clean)))
+        self.assertEqual(photo.width, photo.height)
+        self.assertTrue(1000 <= photo.width <= 1280)
+        self.assertEqual(photo.mode, "1")
+        preview = io.BytesIO()
+        photo.convert("RGB").resize((360, 360)).save(preview, "JPEG", quality=70)
+        self.assertEqual(zxingcpp.read_barcode(Image.open(preview)).bytes, self.payload)

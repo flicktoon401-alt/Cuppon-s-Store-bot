@@ -16,12 +16,25 @@ _MAX_BYTES = 5 * 1024 * 1024
 _workers = asyncio.Semaphore(3)
 
 
+_BOX = 10
+
+
 def png(payload: bytes) -> bytes:
-    qr = qrcode.QRCode(box_size=10, border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr = qrcode.QRCode(box_size=_BOX, border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
     qr.add_data(payload, optimize=0)
     buf = io.BytesIO()
     qr.make_image().save(buf, format="PNG")
     return buf.getvalue()
+
+
+def telegram_png(clean: bytes) -> bytes:
+    """Scale our 10-pixel modules to whole pixels within a 1280px photo."""
+    with Image.open(io.BytesIO(clean)) as image:
+        modules = image.width // _BOX
+        side = modules * (1280 // modules)
+        out = io.BytesIO()
+        image.resize((side, side), Image.Resampling.NEAREST).save(out, format="PNG")
+        return out.getvalue()
 
 
 def image_uri(data: bytes) -> str:

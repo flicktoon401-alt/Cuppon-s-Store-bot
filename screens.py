@@ -292,13 +292,9 @@ REG: dict[str, dict] = {
         "title": "UPI QR (payment screen)", "group": "Wallet",
         "vars": {"amount": "amount to pay (e.g. 250)", "credit": "wallet credit in USD", "minutes": "QR validity (min)", "ref": "payment reference"},
         "text": (
-            "{e_pay} <b>Pay ₹{amount}</b>\n\n"
-            "<blockquote>1. Scan the QR with any UPI app\n"
-            "2. Pay exactly ₹{amount}\n"
-            "3. Your wallet is credited automatically</blockquote>\n\n"
-            "Credit  <b>{credit} USDT</b>\n"
-            "Valid for  {minutes} min\n"
-            "Reference  <code>{ref}</code>"
+            "<b>Pay ₹{amount}</b> · {minutes} min\n"
+            "Wallet credit: {credit} USDT\n"
+            "Ref: <code>{ref}</code>"
         ),
         "buttons": {"check": ("Check Payment", "Manual check button"), "cancel": ("Cancel", "Cancel payment"), "home": ("Home", "Back to home")},
     },

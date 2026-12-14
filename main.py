@@ -2069,7 +2069,7 @@ def upi_enabled() -> bool:
 
 def make_plain_qr(data: str) -> BufferedInputFile:
     """Only the black-on-white QR (with a proper quiet zone). No card, no logos, no text."""
-    return BufferedInputFile(payment_qr.png(data.encode()), filename="qr.png")
+    return BufferedInputFile(payment_qr.telegram_png(payment_qr.png(data.encode())), filename="UPI-QR.png")
 
 
 def inr_amount_view(title: str, pick: str, custom: str):
@@ -2158,10 +2158,9 @@ async def start_upi(ev, uid: int, base: Decimal):
     usd = (amount_inr / RATE["inr"]).quantize(Decimal("0.0001"))
     link = f"upi://pay?pa={C.UPI_ID}&pn={C.UPI_PAYEE_NAME.replace(' ', '%20')}&am={amount_inr}&cu=INR&tn={ref}"
     caption = (
-        f"{E('pay')} <b>Pay exactly ₹{inr(amount_inr)}</b>\n"
-        f"{E('wallet')} Credit  {money(usd)} USDT\n"
-        f"{E('loading')} Valid {C.UPI_EXPIRY_MIN} min\n"
-        f"{E('orders')} <code>{ref}</code>"
+        f"<b>Pay exactly ₹{inr(amount_inr)}</b> · {C.UPI_EXPIRY_MIN} min\n"
+        f"Wallet credit: {money(usd)} USDT\n"
+        f"Ref: <code>{ref}</code>"
     )
     mk = kb([btn("Check payment", f"dc:{ref}", "primary")], [btn("Cancel", f"dx:{ref}", "danger"), btn("Home", "home", icon="home")])
     if isinstance(ev, CallbackQuery):
@@ -2398,7 +2397,7 @@ async def start_rzp(ev, uid: int, inr_amt: Decimal):
         return
     try:
         raw = await payment_qr.razorpay_png(qr, inr_amt)
-        photo = BufferedInputFile(raw, filename="qr.png")
+        photo = BufferedInputFile(payment_qr.telegram_png(raw), filename="UPI-QR.png")
         await db.update_deposit(ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": payment_qr.image_uri(raw)})
     except Exception:
         log.exception("could not build QR card")
