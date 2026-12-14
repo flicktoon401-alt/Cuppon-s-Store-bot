@@ -13,6 +13,7 @@ import {
   setUser,
   read,
   save,
+  fly,
   price,
   rupees,
   logo,
@@ -233,7 +234,10 @@ Object.assign(actions, {
   save(btn) {
     const key = btn.closest('[data-key]').dataset.key;
     if (saved.has(key)) saved.delete(key);
-    else saved.add(key);
+    else {
+      saved.add(key);
+      fly(btn, 'saved');
+    }
     save('cupponsSaved', [...saved]);
     render();
     if (saved.has(key)) {
@@ -288,7 +292,7 @@ Object.assign(actions, {
           'wallet',
           'Top up your wallet',
           state.cfg.topup
-            ? 'Scan a UPI QR code in Wallet. Your rupees are converted to USDT at the displayed rate.'
+            ? 'Choose Add funds in Wallet. Select an available payment method and enter the amount.'
             : 'Use the Telegram bot to fund a linked wallet or contact support.',
         ],
         [
@@ -319,6 +323,11 @@ document.addEventListener('keydown', (e) => {
 });
 view(read('cupponsView') === 'list' && innerWidth > 760 ? 'list' : 'grid');
 load();
+import('./interactive.js')
+  .then((ui) => ui.startStorefront())
+  .catch(() => {
+    /* Static headline remains usable. */
+  });
 state.configReady = api('/config')
   .then((cfg) => {
     state.cfg = cfg;

@@ -1,17 +1,23 @@
-# Cuppons Store v57
+# Cuppons Store v58
 
-## v56 se upgrade
+## v56 ya v57 se upgrade
 
-Is release mein sirf storefront aur uske browser tests badle hain. Agar v56 pehle se deploy hai, poora `web/` folder update karke redeploy karein. Is update ke liye database migration, nayi environment variables ya additional packages ki zaroorat nahi hai. CDN par static files cache karte hain to HTML aur assets ko saath refresh karein.
+1. Supabase SQL Editor mein **`upgrade_v58.sql`** poora run karein. Isse Binance Pay transfer aur wallet credit ek transaction mein save hote hain. Existing users aur balances preserve hote hain. SQL dobara chala sakte hain.
+2. Poora project deploy karein. Build command `pip install -r requirements.txt` mein QR reader `zxing-cpp` included hai. Start command `python main.py` rakhein. Python 3.12 recommended hai.
+3. Website reload karein. **Wallet → Add funds** aur kam balance wale checkout par configured payment methods check karein. Agar CDN use karte hain, HTML aur assets ka cache ek saath refresh karein.
 
-- Scroll effects `web/assets/motion.js` aur `web/assets/motion.css` mein hain. Normal wheel, touch aur keyboard controls browser handle karta hai.
-- Catalog mein products pehli baar dikhne par row mein stagger hokar aate hain. Upar ki taraf scroll karne par phone ka full header wapas aata hai. Search ke paas circular progress button se seedha top par laut sakte hain.
-- Device ki Reduce Motion setting on karne par animation aur smooth scrolling band ho jaati hai.
+## Payments
+
+- **UPI** ke liye Razorpay QR Codes enable karein. Amount QR banane se pehle dikhta hai. Sirf payment QR aur save/close icons khulte hain. Website khud status check karti hai. Active QR ko wallet history se dobara khol sakte hain. Signed payment link ya verified QR payload na milne par naya QR banane ki request fail hogi.
+- **Binance Pay** ke liye apna receiving `BINANCE_PAY_ID`, read-only `BINANCE_API_KEY` aur `BINANCE_API_SECRET` server par configure karein. Trading aur withdrawals ki permission zaroori nahi hai. Website par USDT supported hai. `BINANCE_PAY_ASSETS` mein USDT included hona chahiye. Limits `MIN_DEPOSIT_BINANCE`, `MAX_DEPOSIT_BINANCE` aur `BINANCE_ORDER_LOOKBACK_MIN` se set hoti hain.
+- User Pay ID par USDT bhejkar Binance Pay history se exact Order ID enter karega. Amount aur Order ID ko private rakhein. Server incoming transfer ka asset, time, amount aur ID match karta hai. Transfer claim karne wale ki identity Binance Pay se independently verify nahi hoti. Bot aur website duplicate credit rokne ke liye ek hi transaction ID use karte hain.
+- Binance verification pending ho to usi ID se retry karein. Dobara payment karne se pehle wallet history check karein. Agar Pay ID nahi khul rahi hai, server logs mein migration aur gateway settings check karein.
+- React aur Motion ka compiled bundle ZIP mein included hai. Render par Node build ki zaroorat nahi hai. Frontend source edit karne ke baad `cd frontend`, `npm ci` aur `npm run build` chalakar `web/assets/interactive.js` bhi commit karein. Reduced motion aur headline pause controls supported hain.
 
 ## v55 se upgrade
 
 1. Existing code aur Supabase database ka backup rakhein. Render ki current environment settings preserve karein.
-2. Agar v55 schema, including `web_accounts`, pehle se installed hai, Supabase SQL Editor mein **`upgrade_v56.sql`** run karein. Fresh ya incomplete database ke liye **`schema.sql`** run karein. Ismein upgrade pehle se included hai. SQL complete hone ke baad hi naya code deploy karein.
+2. Agar v55 schema, including `web_accounts`, pehle se installed hai, Supabase SQL Editor mein pehle **`upgrade_v56.sql`**, phir **`upgrade_v58.sql`** run karein. Fresh ya incomplete database ke liye **`schema.sql`** run karein. Ismein upgrade pehle se included hai. SQL complete hone ke baad hi naya code deploy karein.
 3. ZIP extract karke `Cuppons-Store-Bot/` ke contents apne project root mein rakhein. `main.py`, `website.py` aur poora `web/assets/` folder ek saath update karein. Existing custom `logos/` folder ko preserve karein.
 4. Render build command `pip install -r requirements.txt` aur start command **`python main.py`** rakhein. Node.js ya frontend build ki zaroorat nahi hai. Python 3.12 recommended hai.
 5. `WEBSITE_ENABLED=1` rakhein. Render ka HTTPS `RENDER_EXTERNAL_URL` ya apna `WEBHOOK_BASE_URL` required hai. Iske bina bot polling mode mein chalega aur website serve nahi hogi. Custom domain ke liye `WEBSITE_URL` set karein.
@@ -25,7 +31,7 @@ Is release mein sirf storefront aur uske browser tests badle hain. Agar v56 pehl
 - Use a stable random `WEB_SECRET` on Render. Keep tokens and keys in server environment settings. Never put secrets in browser code or the ZIP.
 - Email accounts support optional signup verification. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` to enable it. Without SMTP, signup works without email verification. Password recovery still needs support.
 - Keep one app process for Telegram confirmations, OTPs, throttling and the bot's in-memory state. Restarts clear outstanding confirmations and codes. Wallet and order data remain in Supabase.
-- UPI uses `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `MIN_DEPOSIT_INR`, `MAX_DEPOSIT_INR` and `RAZORPAY_EXPIRY_MIN`. Configure the Razorpay `qr_code.credited` event at `https://YOUR-HOST/ipn/razorpay` for payments that arrive after a browser closes. Polling also checks the payment while the QR is open. Other supported payment methods remain in the Telegram bot.
+- UPI uses `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `MIN_DEPOSIT_INR`, `MAX_DEPOSIT_INR` and `RAZORPAY_EXPIRY_MIN`. Configure the Razorpay `qr_code.credited` event at `https://YOUR-HOST/ipn/razorpay` for payments that arrive after a browser closes. Polling also checks the payment while the QR is open.
 - The admin panel and reseller API retain their existing configuration. See `render.yaml` and `README.md`.
 
 ## Order handling
@@ -43,12 +49,13 @@ python -m pip install -r requirements.txt
 python demo.py
 ```
 
-Open `http://127.0.0.1:3000/`. Create an account with made-up details, for example an address ending in `@example.invalid`. Each demo account starts with 50 test USDT. Products, wallet credits and deliveries are simulated. Restarting the demo clears its in-memory data. Browser carts and saved products stay on the device. This entry point is for local review only.
+Open `http://127.0.0.1:3000/`. Create an account with made-up details, for example an address ending in `@example.invalid`. Each demo account starts with 50 test USDT. Products, wallet credits and deliveries are simulated. Restarting the demo clears its in-memory data. Browser carts and saved products stay on the device. The QR encodes a non-payment sample. Try 10 USDT with Order ID `DEMO-ORDER-10` once per demo process. This entry point is for local review only.
 
 ## Repeatable checks
 
 - Run `python -m unittest discover -s tests -v` for offline API tests.
 - Run `python tests/motion.py` to check the scroll effects, sticky filters, mobile header, back-to-top control and reduced motion.
+- Run `python tests/payments.py` with a fresh demo process, Playwright and Chromium to check QR download and resume, Binance Pay, duplicate claims and returning to checkout.
 - Run `python tests/browser.py` with the demo running, Python Playwright and Chromium installed. Use a fresh demo process if you hit the signup throttle.
 - Run `tests/store.sql` only in an isolated test database after the schema is installed. It checks reservation, refunds, duplicate submissions, wallet linking, payment credit and review handling, then rolls back its test rows.
 
@@ -56,5 +63,5 @@ Open `http://127.0.0.1:3000/`. Create an account with made-up details, for examp
 
 - `web/index.html`, `web/assets/store.css`, `shop.js`, `cart.js`, `account.js` and `ui.js` contain the responsive storefront. The app loads its styles, scripts, illustration, fonts and common brand icons locally.
 - `website.py` handles the web routes. `main.py` shares Telegram confirmation, delivery and Razorpay processing with the bot.
-- `upgrade_v56.sql` is the final section of `schema.sql`. It adds database functions and permissions without replacing existing tables.
+- `upgrade_v56.sql` and `upgrade_v58.sql` are included in `schema.sql`. They add database functions and permissions without replacing existing tables.
 - The banner illustration was created for this store with OpenAI image generation. DM Sans, Plus Jakarta Sans, Lucide and Simple Icons license files are in `licenses/`. Product names and marks belong to their respective owners.

@@ -14,6 +14,7 @@
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/w/assets/dm.woff2" />
     <link rel="stylesheet" href="/w/assets/store.css" />
     <link rel="stylesheet" href="/w/assets/motion.css" />
+    <link rel="stylesheet" href="/w/assets/interactive.css" />
     <script type="module" src="/w/assets/shop.js"></script>
   </head>
   <body>
@@ -77,7 +78,9 @@
         />
         <div class="glints" aria-hidden="true"><i></i><i></i></div>
         <div class="hero-copy">
-          <h1 id="headline"><span>Premium apps.</span> <span>Smarter prices.</span></h1>
+          <div id="headline-wrap">
+            <h1 id="headline"><span>Premium apps.</span> <span>Smarter prices.</span></h1>
+          </div>
           <p>One wallet for streaming, AI tools, gaming and more.</p>
           <div class="actions">
             <button class="light" data-act="browse">
@@ -162,6 +165,7 @@
       <button data-act="cart"><i data-icon="shopping-cart"></i>Cart<b data-count hidden></b></button>
     </nav>
     <dialog aria-labelledby="dialog-title"><div id="panel"></div></dialog>
+    <div id="flights" aria-hidden="true"></div>
     <div role="status" id="toast" hidden></div>
   </body>
 </html>

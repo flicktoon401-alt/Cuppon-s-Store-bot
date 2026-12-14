@@ -52,8 +52,9 @@ def check(browser, width, height):
         assert not page.evaluate("document.documentElement.classList.contains('compact')")
     page.locator(".to-top").click()
     expect(page.locator("html.raised")).to_have_count(0)
-    assert page.evaluate("window.scrollY===0")
+    # The shadow fades at 6px. Wait for native smooth scrolling to finish.
     page.wait_for_timeout(450)
+    assert page.evaluate("window.scrollY===0")
     expect(page.locator(".to-top")).to_be_hidden()
     page.locator('[data-act="browse"]').click()
     page.wait_for_timeout(800)

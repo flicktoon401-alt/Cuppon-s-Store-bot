@@ -3,6 +3,7 @@
 import asyncio
 import os
 import secrets
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -25,6 +26,7 @@ os.environ.update(
 )
 from aiohttp import web
 
+import payment_qr
 import website as store
 from db import DBError
 
@@ -58,16 +60,18 @@ SAMPLES = [
 
 class DemoDB:
     def __init__(self):
-        self.accounts, self.users, self.orders = [], {}, []
+        self.accounts, self.users, self.orders, self.deposits = [], {}, [], []
 
     async def _req(self, method, path, *, body=None, params=None):
         if method == "GET":
-            rows = {"/web_accounts": self.accounts, "/orders": self.orders, "/deposits": []}[path]
+            rows = {"/web_accounts": self.accounts, "/orders": self.orders, "/deposits": self.deposits}[path]
             return [
                 r
                 for r in rows
                 if all(
-                    str(r[k]) == v[3:] for k, v in params.items() if isinstance(v, str) and v.startswith("eq.")
+                    str(r[k]) == v[3:]
+                    for k, v in params.items()
+                    if isinstance(v, str) and v.startswith("eq.")
                 )
             ]
         b = body
@@ -80,6 +84,41 @@ class DemoDB:
                 tg_id=-aid, first_name=b["p_name"], balance=Decimal(50), total_spent=Decimal(0)
             )
             return aid
+        if path == "/rpc/web_open_deposit":
+            self.deposits.insert(
+                0,
+                dict(
+                    payment_ref=b["p_ref"],
+                    tg_id=b["p_uid"],
+                    amount=b["p_usd"],
+                    inr_amount=b["p_inr"],
+                    expires_at=b["p_exp"],
+                    status="creating",
+                    method="razorpay",
+                    credited=False,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            return
+        if path == "/rpc/web_credit_binance":
+            if not b.get("p_ref"):
+                return {"ready": True}
+            if await self.get_deposit_by_utr(b["p_utr"]):
+                raise DBError("23505")
+            row = dict(
+                payment_ref=b["p_ref"],
+                tg_id=b["p_uid"],
+                amount=b["p_usd"],
+                utr=b["p_utr"],
+                created_at=datetime.now(timezone.utc).isoformat(),
+                credited=True,
+                status="finished",
+                method="binancepay",
+            )
+            self.deposits.insert(0, row)
+            user = self.users[b["p_uid"]]
+            user["balance"] += b["p_usd"] + b["p_bonus"]
+            return dict(deposit=row, balance=user["balance"])
         if path == "/rpc/web_reserve_order":
             uid, held = b["p_uid"], b["p_held"]
             if self.users[uid]["balance"] < held:
@@ -109,6 +148,18 @@ class DemoDB:
                 user["total_spent"] += row["charged"] or 0
             return dict(changed=True, order=row, balance=user["balance"])
         raise ValueError(path)
+
+    async def expire_upi(self):
+        pass
+
+    async def get_deposit(self, ref):
+        return next((r for r in self.deposits if r["payment_ref"] == ref), None)
+
+    async def get_deposit_by_utr(self, utr):
+        return next((r for r in self.deposits if r.get("utr") == utr), None)
+
+    async def update_deposit(self, ref, patch):
+        (await self.get_deposit(ref)).update(patch)
 
     async def list_orders(self, uid, limit, offset):
         return [r for r in self.orders if r["tg_id"] == uid][offset : offset + limit]
@@ -146,6 +197,26 @@ async def noop(*args, **kwargs):
     pass
 
 
+async def demo_create(inr, ref, *args):
+    return {"id": "demo_" + ref}
+
+
+async def demo_qr(qr, inr):
+    return payment_qr.png(b"CUPPONS DEMO - NO PAYMENT")
+
+
+async def demo_incoming(start, assets):
+    return [
+        dict(
+            id="DEMO-ORDER-10",
+            ids=["DEMO-ORDER-10"],
+            amount=Decimal("10"),
+            asset="USDT",
+            ts=int(time.time() * 1000),
+        )
+    ]
+
+
 def demo_app():
     app = web.Application()
     store._meta["username"] = ""
@@ -161,7 +232,14 @@ def demo_app():
         notify_admins=noop,
         spawn=asyncio.create_task,
         demo=True,
-        rzp_enabled=lambda: False,
+        rzp_enabled=lambda: True,
+        rzp=SimpleNamespace(create_qr=demo_create, close_qr=noop),
+        rzp_verify=noop,
+        render_qr=demo_qr,
+        bpay=SimpleNamespace(incoming=demo_incoming),
+        pay_id="DEMO-ONLY",
+        bp_lock=asyncio.Lock(),
+        deposit_receipt=None,
     )
     return app
 

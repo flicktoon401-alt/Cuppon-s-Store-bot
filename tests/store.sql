@@ -57,3 +57,41 @@ begin
   assert (select status from orders where order_id='WB5')='review';
 end $$;
 rollback;
+
+begin;
+do $$
+declare aid bigint; uid bigint; r jsonb; tg bigint := 50506;
+begin
+  aid := web_create_account('binance@example.invalid','Binance','unused');
+  uid := -aid;
+  insert into users(tg_id,balance) values(tg, 3);
+  assert (web_credit_binance(uid)->>'ready')::boolean;
+  assert not exists(select from deposits where tg_id=uid);
+  r := web_credit_binance(uid, 'DPB1','tx-once',5.75,0.25);
+  assert (r->>'balance')::numeric=6;
+  assert (select credited from deposits where payment_ref='DPB1' and method='binancepay');
+  begin
+    perform web_credit_binance(tg,'DPB2','tx-once',5.75);
+    raise exception 'duplicate credited';
+  exception when unique_violation then null;
+  end;
+  insert into deposits(payment_ref,tg_id,method,status,amount,utr,credited)
+    values('DPTG',tg,'binancepay','finished',3,'tg-used',true);
+  begin
+    perform web_credit_binance(uid,'DPB3','tg-used',3);
+    raise exception 'Telegram transfer claimed again';
+  exception when unique_violation then null;
+  end;
+  assert (select balance from users where tg_id=tg)=3;
+  assert (select balance from users where tg_id=uid)=6;
+  perform web_link_wallet(aid,tg);
+  begin
+    perform web_credit_binance(uid,'DPB4','tx-new',4);
+    raise exception 'formerly linked wallet credited';
+  exception when raise_exception then
+    if sqlerrm <> 'wallet_changed' then raise; end if;
+  end;
+  assert (select balance from users where tg_id=tg)=9;
+  assert not has_function_privilege('anon','web_credit_binance(bigint,text,text,numeric,numeric)','EXECUTE');
+end $$;
+rollback;

@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 import hmac
 import html
-import io
 import json
 import logging
 import random
@@ -25,10 +24,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BufferedInputFile, CallbackQuery, ErrorEvent, InlineKeyboardMarkup, Message, WebAppInfo
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
-import httpx
-import qrcode
 from aiohttp import web
-from PIL import Image, ImageDraw
+import payment_qr
 
 import config as C
 import bonus
@@ -1636,6 +1633,10 @@ async def credit_deposit(bot: Bot, ref: str, extra: dict | None = None):
                 await bonus.give_back(db, d["tg_id"])
             await db.update_deposit(ref, {"credited": False, "status": "waiting" if extra else "confirming", "utr": None})  # let the IPN retry
             raise
+    await deposit_receipt(bot, d, ref, nb, bon)
+
+
+async def deposit_receipt(bot, d, ref, nb, bon):
     if bon > 0:
         spawn(db.audit(f"user:{d['tg_id']}", "deposit_bonus", ref, f"+${money(bon)}"))
     added = f"{money(d['amount'])} USDT (₹{inr(d['inr_amount'])})" if d.get("inr_amount") else both(d["amount"])
@@ -1643,6 +1644,10 @@ async def credit_deposit(bot: Bot, ref: str, extra: dict | None = None):
         added += f"\n{E('gift')} Bonus  <b>+{both(bon)}</b>"
     track(d["tg_id"], "deposit_credited", amount=Decimal(str(d["amount"])),
           meta={"method": d.get("method"), "ref": ref})
+    if d["tg_id"] < 0:  # Email-only wallets have no Telegram chat.
+        await notify_deposit(bot, d, ref, nb)
+        spawn(feed.topup(d))
+        return
     try:
         fresh = await db.get_user(d["tg_id"]) or {}
         info = await pending_info(fresh, balance=nb)
@@ -2065,13 +2070,7 @@ def upi_enabled() -> bool:
 
 def make_plain_qr(data: str) -> BufferedInputFile:
     """Only the black-on-white QR (with a proper quiet zone). No card, no logos, no text."""
-    qr = qrcode.QRCode(box_size=14, border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
-    qr.add_data(data)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return BufferedInputFile(buf.getvalue(), filename="qr.png")
+    return BufferedInputFile(payment_qr.png(data.encode()), filename="qr.png")
 
 
 def inr_amount_view(title: str, pick: str, custom: str):
@@ -2284,74 +2283,6 @@ def rzp_enabled() -> bool:
     return rzp is not None
 
 
-def crop_qr_bytes(raw: bytes) -> BufferedInputFile:
-    """Razorpay sends a tall poster (logo, blue bands, BHIM/UPI header, app logos).
-    Keep ONLY the black-and-white QR + a clean white quiet zone.
-    'QR black' = dark AND not coloured - the poster's blue bands / navy text have a strong blue channel, so they are ignored."""
-    im = Image.open(io.BytesIO(raw)).convert("RGB")
-    w, h = im.size
-    px = im.load()
-    dark = []
-    for y in range(h):
-        row = []
-        for x in range(w):
-            p = px[x, y]
-            row.append(1 if (max(p) < 105 and max(p) - min(p) < 40) else 0)
-        dark.append(row)
-
-    def runs(vals, thr, gap):
-        out, start, last = [], None, None
-        for i, v in enumerate(vals):
-            if v >= thr:
-                if start is None:
-                    start = i
-                last = i
-            elif start is not None and i - last > gap:
-                out.append((start, last + 1))
-                start = None
-        if start is not None:
-            out.append((start, last + 1))
-        return out
-
-    rows = [sum(r) for r in dark]
-    y0, y1 = max(runs(rows, max(rows) * 0.12, 3), key=lambda r: r[1] - r[0])  # the QR is the tallest dense block
-    cols = [sum(dark[y][x] for y in range(y0, y1)) for x in range(w)]
-    x0, x1 = max(runs(cols, max(cols) * 0.12, 3), key=lambda r: r[1] - r[0])
-    bw, bh = x1 - x0, y1 - y0
-    if bw < 120 or not (0.85 < bw / bh < 1.18):
-        raise ValueError(f"QR box not square ({bw}x{bh})")
-    q = bw  # the white card's margins are fixed fractions of the QR width in Razorpay's template
-    box = (
-        max(0, int(x0 - 0.105 * q) + 2), max(0, int(y0 - 0.36 * q) + 2),
-        min(w, int(x1 + 0.105 * q) - 2), min(h, int(y1 + 0.245 * q) - 2),
-    )
-    card = im.crop(box)
-    # round the corners and paint everything outside them white (no blue poster bits)
-    r = int(q * 0.045)
-    mask = Image.new("L", card.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, card.size[0] - 1, card.size[1] - 1), radius=r, fill=255)
-    out = Image.new("RGB", card.size, "white")
-    out.paste(card, (0, 0), mask)
-    buf = io.BytesIO()
-    out.save(buf, format="PNG")
-    return BufferedInputFile(buf.getvalue(), filename="qr.png")
-
-
-async def rzp_plain_photo(qr: dict, inr_amt: Decimal):
-    """Only the white card (BHIM/UPI header + QR + 'SCAN & PAY' footer) - never the full Razorpay poster."""
-    try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as h:
-            r = await h.get(qr["image_url"])
-            r.raise_for_status()
-        return crop_qr_bytes(r.content)
-    except Exception:
-        log.warning("QR card crop failed, falling back to plain QR", exc_info=True)
-        upi_str = str(qr.get("image_content") or "")
-        if upi_str.startswith("upi:"):
-            return make_plain_qr(upi_str)
-        raise
-
-
 async def rzp_verify(bot: Bot, ref: str, d: dict | None = None) -> bool:
     """Ask Razorpay directly whether this QR got a captured payment of the exact amount. Credits once."""
     d = d or await db.get_deposit(ref)
@@ -2466,10 +2397,10 @@ async def start_rzp(ev, uid: int, inr_amt: Decimal):
                 await loader.delete()
         await show(ev, S.render("upi_error", C.BOT_NAME), kb(nav("dep")))
         return
-    await db.update_deposit(ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": qr.get("image_url")})
-
     try:
-        photo = await rzp_plain_photo(qr, inr_amt)
+        raw = await payment_qr.razorpay_png(qr, inr_amt)
+        photo = BufferedInputFile(raw, filename="qr.png")
+        await db.update_deposit(ref, {"status": "waiting", "invoice_id": qr["id"], "invoice_url": payment_qr.image_uri(raw)})
     except Exception:
         log.exception("could not build QR card")
         with suppress(Exception):
@@ -5744,7 +5675,8 @@ def main():
     if WEB.enabled():  # v47: the website is served at "/" (health check still answers 200 there) + /health
         WEB.setup(app, db=db, supplier=api, get_products=get_products, markup=markup, qty_limit=qty_limit, item_text=_item_text,
                   notify_admins=notify_admins, is_admin=is_admin, bot=bot, feed_purchase=feed.purchase, rzp=rzp, rzp_enabled=rzp_enabled,
-                  rzp_verify=rzp_verify, deliver=deliver, spawn=spawn)
+                  rzp_verify=rzp_verify, deliver=deliver, spawn=spawn,
+                  bpay=bpay, pay_id=C.BINANCE_PAY_ID, bp_lock=BP_LOCK, deposit_receipt=deposit_receipt)
     else:
         app.router.add_get("/", health)
     if C.API_ENABLED:  # reseller REST API + docs (/api/docs)

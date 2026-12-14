@@ -5,6 +5,8 @@ import {
   esc,
   icon,
   panel,
+  onPanelExit,
+  dialog,
   current,
   close,
   toast,
@@ -216,18 +218,24 @@ async function wallet() {
       history?.deposits
         .map(
           (d, i) => `<div class="between line">
-      <div class="grow"><strong>${usd(d.usd)} USDT</strong><small>${date(d.created_at)} · ${esc(d.method)}</small></div>
-      ${d.image ? `<button data-act="resume" class="text" data-index="${i}">View QR</button>` : `<span class="muted">${esc(d.status)}</span>`}</div>`,
+      <div class="grow"><strong>${usd(d.usd)} USDT</strong><small>${date(d.created_at)} · ${esc({ razorpay: 'UPI', binancepay: 'Binance Pay' }[d.method] || d.method)}</small></div>
+      ${d.has_qr ? `<button data-act="resume" class="text" data-index="${i}">View QR</button>` : `<span class="muted">${esc(d.status)}</span>`}</div>`,
         )
         .join('') ||
       `<p class="muted">${history ? 'No top-ups yet.' : 'Could not load history. Refresh to retry.'}</p>`
     }</div>`,
   );
-  actions.resume = (b) => showQR(history.deposits[b.dataset.index], wallet);
+  actions.resume = async (b) => {
+    const v = current();
+    const row = history.deposits[b.dataset.index];
+    const qr = await api('/deposit/' + encodeURIComponent(row.ref) + '/qr');
+    if (v === current()) await fund(0, wallet, qr);
+  };
 }
-function fund(amount = 0, back = wallet) {
-  const { topup, min_inr: min, max_inr: max, maintenance } = state.cfg;
-  if (!topup || maintenance) {
+async function fund(short = 0, back = wallet, initialQR = null) {
+  const version = current();
+  const { topup, maintenance } = state.cfg;
+  if ((!topup || maintenance) && !initialQR) {
     return panel(
       'Add funds',
       `<p>${maintenance ? 'Payments are paused for maintenance.' : 'Website top-ups are currently unavailable.'}</p>
@@ -235,73 +243,24 @@ function fund(amount = 0, back = wallet) {
       ${action('support', 'Contact support', 'headset')}`,
     );
   }
-  panel(
-    'Add funds via UPI',
-    `<p>1 USDT = ${rupees(state.rate)}</p>
-    ${form(
-      `<label>Amount in rupees<input type="number" name="inr" inputmode="numeric" min="${min}" max="${max}" step="1" required value="${Math.min(max, Math.max(amount || 100, min))}"></label>
-    <p class="note">${rupees(min)} to ${rupees(max)} · <span id="preview-credit"></span></p>`,
-      'Generate payment QR',
-    )}`,
+  const { mountFunding } = await import('./interactive.js');
+  if (version !== current()) return;
+  const v = panel('Add funds', '<div id="funding"></div>');
+  actions.afterFunds = back;
+  onPanelExit(
+    mountFunding($('#funding'), {
+      cfg: state.cfg,
+      rate: state.rate || state.cfg.rate,
+      short,
+      api,
+      usd,
+      rupees,
+      initialQR,
+      setUser,
+      active: () => v === current(),
+      dialog,
+    }),
   );
-  const input = $('input[name=inr]');
-  input.oninput = () => ($('#preview-credit').textContent = usd(input.value / state.rate) + ' USDT');
-  input.oninput();
-  submit(async ({ inr }, v) => {
-    const result = await api('/deposit', { inr });
-    if (current() === v) showQR(result, back);
-  });
-}
-function showQR(data, back) {
-  const v = panel(
-    'Scan to pay',
-    `<div class="stack center"><h3>${rupees(data.inr)} · ${usd(data.usd)} USDT</h3>
-    <img class="qr" src="${esc(data.image)}" alt="UPI QR code"><strong id="countdown"></strong>
-    <p class="note">Scan once with a UPI app, or open a screenshot using its gallery scanner. Payment is checked automatically. Reference ${esc(data.ref)}</p>
-    ${action('wallet', 'Return to wallet', 'wallet')}</div>`,
-  );
-  const expiry = Date.now() + data.expires_in * 1000;
-  function tick() {
-    if (v !== current()) return;
-    const left = Math.max(0, Math.ceil((expiry - Date.now()) / 1000));
-    $('#countdown').textContent = left
-      ? 'Expires in ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
-      : 'Checking final payment status…';
-    if (left) setTimeout(tick, 1000);
-    else $('.qr').hidden = true;
-  }
-  async function check() {
-    if (v !== current()) return;
-    try {
-      const result = await api('/deposit/' + encodeURIComponent(data.ref));
-      if (v !== current()) return;
-      if (result.status === 'paid') {
-        setUser(result.me);
-        panel(
-          'Payment received',
-          `<p>Your available balance is ${usd(result.me.balance_usd)} USDT.</p>${action('afterFunds', 'Continue', 'arrow-right', 'primary')}`,
-        );
-        actions.afterFunds = back;
-        return;
-      }
-      if (result.status === 'closed' || Date.now() > expiry + 10000) {
-        panel(
-          'QR expired',
-          '<p>If you paid, check your wallet before creating another payment.</p>' +
-            action('wallet', 'View wallet', 'wallet'),
-        );
-        return;
-      }
-      $('.error').textContent = '';
-    } catch (e) {
-      if (v !== current()) return;
-      error('Unable to verify payment. Check your wallet before paying again.');
-      if (Date.now() > expiry) return;
-    }
-    setTimeout(check, 4500);
-  }
-  tick();
-  setTimeout(check, 3500);
 }
 Object.assign(actions, {
   requireUser,

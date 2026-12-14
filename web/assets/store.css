@@ -1094,12 +1094,6 @@ button.telegram:hover {
   align-items: center;
   text-align: center;
 }
-.qr {
-  width: 100%;
-  max-width: 265px;
-  max-height: 340px;
-  object-fit: contain;
-}
 .balance {
   background: linear-gradient(115deg, #502cd6, #7353f7);
   color: white;
