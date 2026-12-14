@@ -253,7 +253,7 @@ footer .mascot img {
   object-fit: cover;
   mask-image: linear-gradient(90deg, #0002, #0005 40%, black 80%);
 }
-.pass-symbol,
+.brand-disc,
 .record {
   position: absolute;
   transition: transform 0.62s var(--ease);
@@ -269,17 +269,34 @@ footer .mascot img {
     repeating-linear-gradient(105deg, transparent 0 1px, #22000226 1px 3px),
     linear-gradient(111deg, #190507, #a80a13 95%);
 }
-[data-style='netflix'] .pass-symbol {
-  width: 44%;
-  height: 108%;
-  right: 3%;
-  top: -4%;
-  transform: rotate(13deg);
-  filter: drop-shadow(-12px 7px 13px #340005a6);
-}
 .pass[data-style='spotify'] {
   background: linear-gradient(116deg, #0b2516, #116537 53%, #1fbf5e);
 }
+.brand-disc {
+  width: 52%;
+  height: auto;
+  aspect-ratio: 1;
+  right: -5%;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(145deg,#ffffff32,#ffffff05 52%,#0002);
+  box-shadow: inset 0 1px 2px #ffffff60, -8px 12px 28px #0003;
+}
+.brand-disc .logo {
+  width: 69%;
+  height: 69%;
+  border-radius: 50%;
+  box-shadow: 0 12px 26px #0004, inset 0 1px 2px #fff5;
+}
+.brand-disc .logo img {object-fit: contain}
+.pass[data-style='googlegemini'] {background: linear-gradient(125deg,#101541,#533296,#b3619a)}
+.pass[data-style='telegram'], .pass[data-style='nordvpn'] {background: linear-gradient(120deg,#091d40,#186da7)}
+.pass[data-style='discord'] {background: linear-gradient(110deg,#161644,#505ac9)}
+.pass[data-style='claude'], .pass[data-style='crunchyroll'] {background: linear-gradient(110deg,#321818,#b44b22)}
+.pass[data-style='applemusic'] {background: linear-gradient(110deg,#340b22,#d52d56)}
 .record {
   border-radius: 50%;
   aspect-ratio: 1;
@@ -328,16 +345,6 @@ footer .mascot img {
   background: linear-gradient(123deg, #f2f4f2, #c9d5df 62%, #9cabb0);
   --finish: #ffffffe0;
 }
-[data-style='openai'] .pass-symbol {
-  transform: rotate(-17deg);
-  color: #e7f0f3;
-  width: 59%;
-  height: 99%;
-  right: -11%;
-  top: -3%;
-  filter: drop-shadow(-1px -1px 0 white) drop-shadow(1px 3px 0 #7d888e) drop-shadow(1px 6px 0 #8f999b)
-    drop-shadow(-7px 9px 9px #34445666);
-}
 [data-style='openai'] .pass-go {
   background: #f5f7f9c4;
   border-color: #a1a3a8;
@@ -345,26 +352,14 @@ footer .mascot img {
 .pass[data-style='youtube'] {
   background: linear-gradient(100deg, #220707, #f02826);
 }
-[data-style='youtube'] .pass-symbol {
-  color: #fff;
-  transform: rotate(-14deg);
-  right: -11%;
-  filter: drop-shadow(-8px 12px 15px #64000c8c);
-}
 .pass[data-style='canva'] {
   background: linear-gradient(115deg, #362788, #7d47d9 47%, #01b9bf);
-}
-[data-style='canva'] .pass-symbol {
-  right: -11%;
-  width: 61%;
-  color: #eafcffcc;
-  transform: rotate(-17deg);
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .pass:hover .pass-go {
     scale: 1.12;
   }
-  .pass:hover .pass-symbol {
+  .pass:hover .brand-disc {
     transform: rotate(0deg) scale(1.08);
   }
   .pass:hover .record {

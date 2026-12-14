@@ -18,6 +18,7 @@ import {
   usd,
   rupees,
   logo,
+  hasLocalLogo,
   product,
 } from './ui.js';
 import { cartControl, cartBadge } from './cart.js';
@@ -121,6 +122,8 @@ function spotlightPlans() {
       ...name,
       key: p.key,
       brand: p.brand,
+      symbol: hasLocalLogo(p.brand) ? p.brand : null,
+      photo: p.custom_logo || !hasLocalLogo(p.brand) ? '/w/logo/' + p.id : null,
       cover: '/w/assets/features/' + cover + '.webp',
       price: usd(p.usd),
       local: rupees(p.inr),

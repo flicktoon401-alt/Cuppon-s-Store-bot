@@ -25,50 +25,24 @@ function Icon({ name }) {
 
 // Use native horizontal scrolling for touch, trackpad and keyboard navigation.
 function PassArt({ plan }) {
-  const { brand, cover } = plan;
-  if (brand === 'netflix')
-    return (
-      <svg className="pass-symbol" viewBox="0 0 144 240" aria-hidden="true">
-        <defs>
-          <linearGradient id="red-edge" x2="1" y2="0">
-            <stop stopColor="#660009" />
-            <stop offset=".64" stopColor="#aa0919" />
-            <stop offset="1" stopColor="#ed1521" />
-          </linearGradient>
-          <linearGradient id="red-fold" x1="0" x2="1" y2=".2">
-            <stop stopColor="#fd3031" />
-            <stop offset=".55" stopColor="#d00514" />
-            <stop offset="1" stopColor="#ff2430" />
-          </linearGradient>
-          <linearGradient id="red-depth" x1="0" x2="0.6" y2="1">
-            <stop stopColor="#ef0914" />
-            <stop offset=".65" stopColor="#890009" />
-            <stop offset="1" stopColor="#240003" />
-          </linearGradient>
-        </defs>
-        <path d="M4 4H52V231L4 236Z" fill="url(#red-edge)" />
-        <path d="M92 4H140V236L92 231Z" fill="url(#red-depth)" />
-        <path d="M4 4H52L140 236 92 231Z" fill="url(#red-fold)" />
-        <path d="M5 5L92 230M52 5L139 235" stroke="#ff7374" opacity=".55" />
-      </svg>
-    );
-  if (brand === 'spotify')
-    return (
-      <span aria-hidden="true" className="record">
-        <span>
-          <svg>
-            <use href="/w/assets/brands.svg#spotify" />
-          </svg>
-        </span>
+  const { brand, symbol, photo, cover } = plan;
+  const [failed, setFailed] = useState(null);
+  const showPhoto = photo && failed !== photo;
+  if (!showPhoto && !symbol)
+    return <img className="pass-picture" src={cover} alt="" loading="lazy" />;
+
+  const vinyl = brand === 'spotify' && !showPhoto;
+  return (
+    <span className={vinyl ? 'record' : 'brand-disc'} aria-hidden="true">
+      <span className={vinyl ? undefined : 'logo ' + (brand || '')}>
+        {showPhoto ? (
+          <img src={photo} alt="" onError={() => setFailed(photo)} />
+        ) : (
+          <svg><use href={'/w/assets/brands.svg#' + symbol} /></svg>
+        )}
       </span>
-    );
-  if (brand === 'openai' || brand === 'youtube' || brand === 'canva')
-    return (
-      <svg className="pass-symbol" aria-hidden="true">
-        <use href={'/w/assets/brands.svg#' + brand} />
-      </svg>
-    );
-  return <img className="pass-picture" src={cover} alt="" loading="lazy" />;
+    </span>
+  );
 }
 
 function Spotlight({ plans }) {

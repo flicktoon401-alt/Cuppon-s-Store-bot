@@ -138,13 +138,17 @@ export function setUser(me) {
   $('#user-label').textContent = me ? me.name : 'Sign in';
   $('#wallet-label').textContent = me ? usd(me.balance_usd) + ' USDT' : 'Wallet';
 }
-export function logo(p) {
-  const brand = p.brand;
-  const local =
+export function hasLocalLogo(brand) {
+  return (
     brand &&
     !/^(adobereader|amazonprimevideo|capcut|deezer|gaana|microsoft|microsoftcopilot|microsoftoffice|midjourney|windows|xbox)$/.test(
       brand,
-    );
+    )
+  );
+}
+export function logo(p) {
+  const brand = p.brand;
+  const local = hasLocalLogo(brand);
   const photo = p.custom_logo || !local;
   return `<span class="logo ${esc(brand)}" aria-hidden="true">
     ${local ? `<svg><use href="/w/assets/brands.svg#${esc(brand)}"/></svg>` : esc(p.name.trim().slice(0, 1).toUpperCase())}
