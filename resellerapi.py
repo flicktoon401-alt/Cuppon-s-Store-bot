@@ -39,6 +39,7 @@ from aiogram.types import CallbackQuery, Message
 from aiohttp import web
 
 import config as C
+import stock
 import theme as T
 from cupponhub import delivery, uncertain, APIError, APIUncertain
 from db import DBError
@@ -100,6 +101,8 @@ def price_from_cost(cost, key: str | None) -> Decimal:
 
 
 def total_for(p: dict, qty: int) -> Decimal:
+    if stock.local(p["key"]):
+        return p["price"] * qty
     return price_from_cost(p["price"] * qty, p["key"])
 
 
@@ -243,7 +246,7 @@ def order_json(row: dict, with_items: bool = True) -> dict:
         "created_at": row.get("created_at"), "completed_at": row.get("completed_at"),
     }
     if st == "completed" and with_items:
-        out["items"] = [ctx.item_text(i) for i in (row.get("items") or [])]
+        out["items"] = [i if stock.local(row.get("product_key")) else ctx.item_text(i) for i in (row.get("items") or [])]
     if st == "failed":
         out["error"] = (row.get("error") or "failed").split(":")[-1][:60]
     return out
@@ -281,10 +284,10 @@ async def op_purchase(uid: int, body: dict, idem_header: str | None) -> tuple[in
 
 async def _purchase_locked(uid: int, key: str, qty: int, idem: str | None) -> tuple[int, dict]:
     try:
-        p = (await ctx.get_products(force=True)).get(key)
+        p = await stock.lookup(ctx.db, ctx.get_products, key)
     except Exception:
         raise ApiError(503, "supplier_unavailable", "The catalog is temporarily unavailable. Try again shortly.", {"Retry-After": "30"})
-    if not p:
+    if not stock.visible_to_api(p):
         raise ApiError(404, "product_not_found", f"No product with key '{key}'.")
     if p["stock"] <= 0:
         raise ApiError(409, "out_of_stock", "This product is out of stock.")
@@ -297,51 +300,60 @@ async def _purchase_locked(uid: int, key: str, qty: int, idem: str | None) -> tu
     order_id = f"AP{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
     idem_key = idem or f"api-{order_id}"
     try:
-        reservation = await ctx.db.reserve(uid, order_id, idem_key, p, qty, held)
+        if stock.local(key):
+            settled = await stock.buy(ctx.db, uid, p, qty, order_id, idem_key, api=True)
+            if not settled["changed"]:
+                return 200, {"ok": True, "idempotent_replay": True, "order": order_json(settled["order"])}
+            charged = Decimal(str(settled["order"]["charged"]))
+        else:
+            reservation = await ctx.db.reserve(uid, order_id, idem_key, p, qty, held)
     except Exception as e:
         if "insufficient_balance" in str(e):
             bal = (await ctx.db.get_user(uid) or {}).get("balance") or 0
             raise ApiError(402, "insufficient_balance", "Not enough wallet balance.", required_usd=dstr(held), balance_usd=dstr(bal))
+        if "stock_changed" in str(e) or "price_changed" in str(e):
+            raise ApiError(409, "product_changed", "Stock or price changed. Refresh the product.")
         if "ref_conflict" in str(e):
             raise ApiError(409, "client_ref_in_use", "Reference already used for a different order.")
         raise ApiError(503, "reservation_unknown", "Check orders before retrying with the same client_ref.")
-    if not reservation["created"]:
-        row = reservation["order"]
-        return (200 if row["status"] in ("completed", "failed") else 202), {
-            "ok": True, "idempotent_replay": True, "order": order_json(row)}
+    if not stock.local(key):
+        if not reservation["created"]:
+            row = reservation["order"]
+            return (200 if row["status"] in ("completed", "failed") else 202), {
+                "ok": True, "idempotent_replay": True, "order": order_json(row)}
 
-    async def review(reason):
-        with suppress(Exception):
-            await ctx.db.settle(order_id, "review", error=reason)
-        await _admin(f"Reseller order {order_id} requires review. Check supplier ref {esc(idem_key)}.")
-        return 202, {"ok": True, "order": order_json(reservation["order"])}
+        async def review(reason):
+            with suppress(Exception):
+                await ctx.db.settle(order_id, "review", error=reason)
+            await _admin(f"Reseller order {order_id} requires review. Check supplier ref {esc(idem_key)}.")
+            return 202, {"ok": True, "order": order_json(reservation["order"])}
 
-    try:
-        o, items, cost = delivery(await ctx.supplier.purchase(key, qty, idem_key), qty)
-        charged = min(price_from_cost(cost, key), held)
-    except APIError as e:
-        if uncertain(e.status):
-            return await review("Supplier outcome uncertain")
         try:
-            await ctx.db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+            o, items, cost = delivery(await ctx.supplier.purchase(key, qty, idem_key), qty)
+            charged = min(price_from_cost(cost, key), held)
+        except APIError as e:
+            if uncertain(e.status):
+                return await review("Supplier outcome uncertain")
+            try:
+                await ctx.db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+            except Exception:
+                return await review("Unconfirmed refund")
+            if e.status in (401, 402, 0):
+                await _admin(f"Supplier HTTP {e.status}. Order {order_id} refunded.")
+            if e.status == 404:
+                raise ApiError(404, "product_not_found", "This product is no longer available.")
+            if e.status == 409:
+                raise ApiError(409, "out_of_stock", "Stock changed while ordering. Nothing was charged.")
+            if e.status == 422:
+                raise ApiError(422, "invalid_quantity", "The supplier rejected this quantity. Nothing was charged.")
+            raise ApiError(503, "supplier_unavailable", "The supplier is busy right now. Nothing was charged. Try again shortly.", {"Retry-After": "10"})
         except Exception:
-            return await review("Unconfirmed refund")
-        if e.status in (401, 402, 0):
-            await _admin(f"Supplier HTTP {e.status}. Order {order_id} refunded.")
-        if e.status == 404:
-            raise ApiError(404, "product_not_found", "This product is no longer available.")
-        if e.status == 409:
-            raise ApiError(409, "out_of_stock", "Stock changed while ordering. Nothing was charged.")
-        if e.status == 422:
-            raise ApiError(422, "invalid_quantity", "The supplier rejected this quantity. Nothing was charged.")
-        raise ApiError(503, "supplier_unavailable", "The supplier is busy right now. Nothing was charged. Try again shortly.", {"Retry-After": "10"})
-    except Exception:
-        return await review("Incomplete delivery or uncertain purchase")
-    try:
-        settled = await ctx.db.settle(order_id, "completed", items=items, cost=cost,
-                                     charge=charged, supplier=o.get("order_id"))
-    except Exception:
-        return await review("Unconfirmed settlement")
+            return await review("Incomplete delivery or uncertain purchase")
+        try:
+            settled = await ctx.db.settle(order_id, "completed", items=items, cost=cost,
+                                         charge=charged, supplier=o.get("order_id"))
+        except Exception:
+            return await review("Unconfirmed settlement")
     new_bal = settled.get("balance")
     if ctx.feed_purchase:
         with suppress(Exception):
@@ -416,7 +428,7 @@ async def h_balance(request):
 
 async def h_products(request):
     try:
-        prods = list((await ctx.get_products()).values())
+        prods = [p for p in (await ctx.get_products()).values() if stock.visible_to_api(p)]
     except Exception:
         raise ApiError(503, "supplier_unavailable", "The catalog is temporarily unavailable. Try again shortly.", {"Retry-After": "30"})
     q = request.query
@@ -434,10 +446,10 @@ async def h_products(request):
 async def h_product(request):
     key = request.match_info["key"]
     try:
-        p = (await ctx.get_products()).get(key)
+        p = await stock.lookup(ctx.db, ctx.get_products, key, force=False)
     except Exception:
         raise ApiError(503, "supplier_unavailable", "The catalog is temporarily unavailable. Try again shortly.", {"Retry-After": "30"})
-    if not p:
+    if not stock.visible_to_api(p):
         raise ApiError(404, "product_not_found", f"No product with key '{key}'.")
     return _json({"ok": True, "product": product_json(p)})
 

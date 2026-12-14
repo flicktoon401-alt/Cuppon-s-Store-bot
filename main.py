@@ -28,6 +28,8 @@ from aiohttp import web
 import payment_qr
 
 import config as C
+import stock
+import stock_admin
 import bonus
 import feed
 import offer
@@ -90,6 +92,8 @@ PAGE = 8  # products / rows per page
 
 # ───────────────────────── helpers ─────────────────────────
 def markup(d: Decimal, key: str | None = None) -> Decimal:
+    if stock.local(key):
+        return Decimal(d)
     pct = MARKUPS.get(key, C.MARKUP_PERCENT) if key else C.MARKUP_PERCENT
     return (Decimal(d) * (1 + pct / 100)).quantize(SIX, rounding=ROUND_UP)
 
@@ -324,7 +328,7 @@ async def _refresh_products():
     _cache["busy"] = True
     try:
         lst = await api.products()
-        _cache["data"] = {p["key"]: p for p in lst}
+        _cache["data"] = {p["key"]: p for p in lst if not stock.local(p["key"])}
         _cache["ts"] = time.time()
     except Exception:
         log.exception("background product refresh failed")
@@ -333,6 +337,32 @@ async def _refresh_products():
 
 
 async def get_products(force=False) -> dict:
+    """Supplier cache contains no private listings. Refresh our inventory on every read."""
+    try:
+        own = await stock.catalog(db)
+    except Exception:
+        if not C.CUPPON_API_KEY:
+            raise
+        log.warning("Own inventory temporarily unavailable")
+        own = {}
+    if not C.CUPPON_API_KEY:
+        return own
+    if own and not force and not _cache["data"]:
+        if time.time() - _cache["ts"] >= 20:
+            _cache["ts"] = time.time()
+            task = spawn(_refresh_products())
+            await asyncio.wait({task}, timeout=1.5)
+        return {**_cache["data"], **own}
+    try:
+        supplied = await _supplier_products(force)
+    except Exception:
+        if not own:
+            raise
+        supplied = {} if force else _cache["data"]
+    return {**supplied, **own}
+
+
+async def _supplier_products(force=False) -> dict:
     """Fast path: a fresh (<20 s) cache is returned at once. An older cache is ALSO returned at once (the user never waits for the
     supplier API) while one background refresh updates it. Only the very first call, or force=True (purchase / admin), waits."""
     age = time.time() - _cache["ts"]
@@ -341,7 +371,7 @@ async def get_products(force=False) -> dict:
             spawn(_refresh_products())
         return _cache["data"]
     lst = await api.products()
-    _cache["data"] = {p["key"]: p for p in lst}
+    _cache["data"] = {p["key"]: p for p in lst if not stock.local(p["key"])}
     _cache["ts"] = time.time()
     return _cache["data"]
 
@@ -400,7 +430,7 @@ class UserMW(BaseMiddleware):
         finally:
             dt = time.perf_counter() - t0
             if dt > 1.5:  # shows in Render -> Logs which tap is slow
-                what = getattr(event, "data", None) or (getattr(event, "text", "") or "")[:40]
+                what = getattr(event, "data", None) or getattr(event, "content_type", None)
                 log.warning("SLOW %.1fs · %s · %r", dt, type(event).__name__, what)
 
     async def _run(self, handler, event, data):
@@ -440,6 +470,10 @@ class UserMW(BaseMiddleware):
                 else:
                     await event.answer(S.render("maintenance", C.BOT_NAME))
                 return
+            if data.get("raw_state") == stock_admin.Input.waiting.state and (
+                isinstance(event, CallbackQuery) or (isinstance(event, Message) and (event.text or "").startswith("/"))
+            ):
+                await data["state"].clear()
             data["dbuser"] = row
             # v51: announce a brand-new user HERE (before force-join can stop the update), not only inside /start
             if not is_admin(u.id) and u.id not in _announced and _is_new(row):
@@ -547,7 +581,7 @@ async def pending_info(user: dict, balance=None):
             pass
     qty = int((user or {}).get("pending_qty") or 1)
     try:
-        p = (await get_products()).get(key)
+        p = await stock.lookup(db, get_products, key, force=False)
     except Exception:
         return None
     if not p or p["stock"] <= 0 or qty < 1 or qty > qty_limit(p):
@@ -682,8 +716,10 @@ async def cb_wallet(cb: CallbackQuery, dbuser: dict, state: FSMContext):
 
 
 # ───────────────────────── 2-3. catalog → category ─────────────────────────
-async def _products_or_error(cb: CallbackQuery):
+async def _products_or_error(cb: CallbackQuery, key=None):
     try:
+        if stock.local(key):
+            return await stock.catalog(db, key)
         return await get_products()
     except Exception:
         log.exception("products failed")
@@ -885,6 +921,9 @@ def product_screen(p: dict, n: int, uid: int):
     text = S.render("product", C.BOT_NAME, brand=brand_tag(p), name=esc(nice(p["name"])), tiers=tiers, price=rs(unit_price(p)), usdt=usdt(unit_price(p)),
                     stock=f"{p['stock']:,}", max=mx, qty=1, total=rs(markup(p["price"], key)))
 
+    if p.get("own") and p["raw"]["description"]:
+        text += "\n\n" + esc(p["raw"]["description"])
+
     def nb(label, cbd, style="primary"):
         return btn(label, cbd, style, icon="none")
 
@@ -914,7 +953,7 @@ async def render_product(cb: CallbackQuery, p: dict, uid: int, n: int = 1):
 async def cb_product(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     key = cb.data[2:]
-    prods = await _products_or_error(cb)
+    prods = await _products_or_error(cb, key)
     if prods is None:
         return
     p = prods.get(key)
@@ -933,7 +972,7 @@ async def cb_product(cb: CallbackQuery, state: FSMContext):
 async def cb_product_qty(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     key, n = cb.data.split(":", 1)[1].rsplit(":", 1)
-    prods = await _products_or_error(cb)
+    prods = await _products_or_error(cb, key)
     if prods is None:
         return
     p = prods.get(key)
@@ -950,7 +989,7 @@ class PqState(StatesGroup):
 @router.callback_query(F.data.startswith("pcq:"))
 async def cb_custom_qty(cb: CallbackQuery, state: FSMContext):
     key = cb.data[4:]
-    prods = await _products_or_error(cb)
+    prods = await _products_or_error(cb, key)
     if prods is None:
         return
     p = prods.get(key)
@@ -963,8 +1002,7 @@ async def cb_custom_qty(cb: CallbackQuery, state: FSMContext):
 @router.message(PqState.value)
 async def msg_custom_qty(m: Message, state: FSMContext, dbuser: dict):
     key = (await state.get_data()).get("key")
-    prods = await get_products()
-    p = prods.get(key) if prods else None
+    p = await stock.lookup(db, get_products, key, force=False)
     if not p or p["stock"] <= 0:
         return await answer_in(m, state, S.render("unavailable", C.BOT_NAME), kb(nav("shop")))
     v = (m.text or "").strip()
@@ -996,8 +1034,7 @@ async def cb_product_alerts(cb: CallbackQuery):
         return await cb.answer("Please try again.", show_alert=True)
     ALERTS_OFF[uid] = off
     await cb.answer(S.label("alerts_stopped", "on") if not off else S.label("alerts_resumed", "off"))
-    prods = await get_products()
-    p = prods.get(key) if prods else None
+    p = await stock.lookup(db, get_products, key, force=False)
     if p and p["stock"] > 0:
         await render_product(cb, p, uid)
 
@@ -1076,7 +1113,7 @@ def confirm_view(user: dict, p: dict, qty: int):
 async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     await state.clear()
     key, qty = cb.data[2:].rsplit(":", 1)
-    p = (await get_products()).get(key)  # cached: no supplier call on a tap. The Confirm / Pay step re-checks the live stock.
+    p = await stock.lookup(db, get_products, key, force=False)  # cached: no supplier call on a tap. The Confirm / Pay step re-checks the live stock.
     qty = int(qty)
     if p and p["stock"] > 0 and qty >= 1 and qty > p["stock"]:  # picked more than is in stock: popup, the page stays as it is
         return await cb.answer(_plain(S.render("qty_over", C.BOT_NAME, n=f"{p['stock']:,}"))[:190], show_alert=True)
@@ -1129,14 +1166,14 @@ def _item_text(i) -> str:
     return t
 
 
-def items_block(items) -> str:
+def items_block(items, raw=False) -> str:
     """Numbered, one copyable <pre> per item."""
-    items = [_item_text(i) for i in items]
+    items = items if raw else [_item_text(i) for i in items]
     return "\n".join(f"<b>{n}</b>\n<pre>{esc(t)}</pre>" for n, t in enumerate(items, 1))
 
 
-def items_file(order_id: str, items) -> BufferedInputFile:
-    body = "\n\n".join(f"#{n}\n{_item_text(i)}" for n, i in enumerate(items, 1))
+def items_file(order_id: str, items, raw=False) -> BufferedInputFile:
+    body = "\n\n".join(f"#{n}\n{i if raw else _item_text(i)}" for n, i in enumerate(items, 1))
     return BufferedInputFile(body.encode(), filename=f"{order_id}.txt")
 
 
@@ -1152,12 +1189,12 @@ async def send_howto(bot: Bot, uid: int, key: str | None):
 
 
 async def deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True, key: str | None = None):
-    await _deliver(bot, uid, order_id, name, items, fx)
+    await _deliver(bot, uid, order_id, name, items, fx, raw=stock.local(key))
     await send_howto(bot, uid, key)
 
 
-async def _deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True):
-    block = items_block(items)
+async def _deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True, raw=False):
+    block = items_block(items, raw)
     n = len(items)
     head = S.render("delivered", C.BOT_NAME, name=f"{brand_tag(order_product(None, name))} {esc(nice(name))}".strip(), qty=(f" × {n}" if n > 1 else ""), order_id=order_id)
     if n <= 10 and len(block) + len(head) < 3600:
@@ -1167,7 +1204,7 @@ async def _deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx
         else:
             await bot.send_message(uid, text)
     else:
-        await bot.send_document(uid, items_file(order_id, items), caption=head)
+        await bot.send_document(uid, items_file(order_id, items, raw), caption=head)
 
 
 API_ERR_TEXT = {
@@ -1197,7 +1234,7 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
     async with lock:
         await cb.answer()
         try:
-            p = (await get_products(force=True)).get(key)
+            p = await stock.lookup(db, get_products, key)
         except Exception:
             await show(cb, S.render("store_unavailable_buy", C.BOT_NAME), back_to_shop("store_unavailable_buy"), KEEP)
             return
@@ -1215,54 +1252,64 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
         order_id = f"CH{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
         idem = "bot-" + token
         try:
-            reserved = await db.reserve(uid, order_id, idem, p, qty, held)
-            if not reserved["created"]:
-                return await show(cb, "Already submitted. Check My Orders.", kb(nav("ord:0")), KEEP)
+            if stock.local(key):
+                settled = await stock.buy(db, uid, p, qty, order_id, idem)
+                if not settled["changed"]:
+                    return await show(cb, "Already submitted. Check My Orders.", kb(nav("ord:0")), KEEP)
+                row = settled["order"]
+                items, cost, charged = row["items"], Decimal(str(row["cost_usdt"])), Decimal(str(row["charged"]))
+            else:
+                reserved = await db.reserve(uid, order_id, idem, p, qty, held)
+                if not reserved["created"]:
+                    return await show(cb, "Already submitted. Check My Orders.", kb(nav("ord:0")), KEEP)
         except DBError as e:
             if "insufficient_balance" in str(e):
                 await remember_pending(uid, p, qty)
                 await show(cb, S.render("insufficient", C.BOT_NAME), kb([sb("insufficient", "add", "dep", "primary")], nav()), KEEP)
                 return
-            log.exception("hold failed")
+            if "stock_changed" in str(e) or "price_changed" in str(e):
+                return await show(cb, "Stock or price changed. Review the product.", back_to_shop("stock_changed"), KEEP)
+            log.warning("Order reservation could not be confirmed")
             return await show(cb, "Could not confirm reservation. Check My Orders.", kb(nav("ord:0")), KEEP)
         except Exception:
             log.exception("reservation uncertain")
             return await show(cb, "Check My Orders before retrying.", kb(nav("ord:0")), KEEP)
 
-        async def review(reason):
+        if not stock.local(key):
+            async def review(reason):
+                with suppress(Exception):
+                    await db.settle(order_id, "review", error=reason)
+                await notify_admins(cb.bot, f"Check order {order_id} for {uid} with supplier before settling. Ref: {idem}")
+                await show(cb, S.render("order_verifying", C.BOT_NAME, order_id=order_id),
+                           kb([ssupport("order_verifying", "support")], nav()), KEEP)
+
             with suppress(Exception):
-                await db.settle(order_id, "review", error=reason)
-            await notify_admins(cb.bot, f"Check order {order_id} for {uid} with supplier before settling. Ref: {idem}")
-            await show(cb, S.render("order_verifying", C.BOT_NAME, order_id=order_id),
-                       kb([ssupport("order_verifying", "support")], nav()), KEEP)
-
-        with suppress(Exception):
-            await show(cb, S.render("order_processing", C.BOT_NAME), None, KEEP)
-        try:
-            o, items, cost = delivery(await api.purchase(key, qty, idem), qty)
-            charged = min(markup(cost, key), held)
-        except APIError as e:
-            if uncertain(e.status):
-                return await review(f"Supplier HTTP {e.status}")
+                await show(cb, S.render("order_processing", C.BOT_NAME), None, KEEP)
             try:
-                await db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+                o, items, cost = delivery(await api.purchase(key, qty, idem), qty)
+                charged = min(markup(cost, key), held)
+            except APIError as e:
+                if uncertain(e.status):
+                    return await review(f"Supplier HTTP {e.status}")
+                try:
+                    await db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+                except Exception:
+                    return await review("Refund not confirmed")
+                if e.status in (401, 402, 0):
+                    await notify_admins(cb.bot, f"Supplier HTTP {e.status}, order {order_id} refunded.")
+                msg = API_ERR_TEXT.get(e.status, "Product is temporarily unavailable.")
+                await show(cb, S.render("order_failed", C.BOT_NAME, reason=esc(msg)), back_to_shop("order_failed"), KEEP)
+                return
             except Exception:
-                return await review("Refund not confirmed")
-            if e.status in (401, 402, 0):
-                await notify_admins(cb.bot, f"Supplier HTTP {e.status}, order {order_id} refunded.")
-            msg = API_ERR_TEXT.get(e.status, "Product is temporarily unavailable.")
-            await show(cb, S.render("order_failed", C.BOT_NAME, reason=esc(msg)), back_to_shop("order_failed"), KEEP)
-            return
-        except Exception:
-            return await review("Unconfirmed or incomplete supplier response")
+                return await review("Unconfirmed or incomplete supplier response")
 
-        try:
-            settled = await db.settle(order_id, "completed", items=items, cost=cost,
-                                      charge=charged, supplier=o.get("order_id"))
-        except Exception:
-            return await review("Settlement unconfirmed")
-        if not settled["changed"]:
-            return await show(cb, "Order completed. Open My Orders.", kb(nav("ord:0")), KEEP)
+            try:
+                settled = await db.settle(order_id, "completed", items=items, cost=cost,
+                                          charge=charged, supplier=o.get("order_id"))
+            except Exception:
+                return await review("Settlement unconfirmed")
+            if not settled["changed"]:
+                return await show(cb, "Order completed. Open My Orders.", kb(nav("ord:0")), KEEP)
         new_bal = Decimal(str(settled["balance"]))
 
         ref_id = dbuser.get("referred_by")
@@ -2505,6 +2552,7 @@ async def rzp_webhook(request: web.Request):
 # ───────────────────────── 16. admin panel ─────────────────────────
 ADMIN_HELP = (
     "<b>Commands</b>\n"
+    "/stock · Manage products and direct delivery\n"
     "/addbal &lt;id&gt; &lt;amount&gt; · /deduct &lt;id&gt; &lt;amount&gt;\n"
     "/user &lt;id&gt; · /ban &lt;id&gt; · /unban &lt;id&gt;\n"
     "/setmarkup &lt;product_key&gt; &lt;percent&gt; · /delmarkup &lt;key&gt; · /markups\n"
@@ -2564,6 +2612,7 @@ async def admin_view():
         [n("Group feed", "adm_feed"), n("Deposit offer", "adm_offer")],
         [n("Deposit bonus", "adm_bonus"), n(f"Force join: {'On' if C.FORCE_JOIN else 'Off'}", "adm_fj", "success" if C.FORCE_JOIN else None)],
         [n("Logos", "adm_logos"), n("Categories", "adm_cats")],
+        [n("My products · Stock", "inv:list:0", "primary")],
         [n("Supplier", "adm_api"), n("Refresh catalog", "adm_cache")],
         [n("How-to guides", "adm_ht:0"), n(f"Animated emoji: {'On' if CE['on'] else 'Off'}", "adm_ce")],
     ]
@@ -2611,6 +2660,8 @@ async def cb_adm_api(cb: CallbackQuery):
     if not await _guard(cb):
         return
     try:
+        if not C.CUPPON_API_KEY:
+            return await cb.answer("Supplier disabled. My products are managed separately.", show_alert=True)
         bal = await api.balance()
         await cb.answer()
         await show(cb, f"{E('pay')} <b>Supplier</b>\n<blockquote>Balance  <b>${money(bal)}</b> USDT</blockquote>", kb([btn("Refresh", "adm_api", "primary", icon="none")], nav("adm")))
@@ -3626,7 +3677,7 @@ async def msg_lg_emoji(m: Message, state: FSMContext):
         return
     d = await state.get_data()
     key = d.get("key")
-    p = (await get_products()).get(key) if key else None
+    p = await stock.lookup(db, get_products, key, force=False) if key else None
     if not p:
         return await state.clear()
     eid = next((e.custom_emoji_id for e in (m.entities or []) if e.type == "custom_emoji" and e.custom_emoji_id), None)
@@ -4153,7 +4204,7 @@ async def cmd_sethowto(m: Message, command: CommandObject):
         return await m.answer(f"{E('warning')} The text has broken formatting, nothing was saved.\n<code>{esc(str(e)[:200])}</code>")
     HOWTO[key] = text
     await _save_howto()
-    known = key in _cache["data"]
+    known = key in _cache["data"] or stock.local(key)
     await m.answer(f"{E('success')} Saved for <code>{esc(key)}</code>. Buyers see it on the product page (How to Use), before paying (Terms of Service) and after delivery (above is the preview). Premium emoji kept: {n_emoji}."
                    + ("" if known else "\n<i>Note: this key is not in the current catalog. Check it with /markups.</i>"))
 
@@ -4198,6 +4249,8 @@ async def cmd_setmarkup(m: Message, command: CommandObject):
         assert len(parts) == 2 and pct >= 0
     except Exception:
         return await m.answer("Usage: /setmarkup &lt;product_key&gt; &lt;percent&gt;\nExample: /setmarkup gemini_link 35")
+    if stock.local(parts[0]):
+        return await m.answer("Set the fixed selling price in /stock.")
     await db.set_markup(parts[0], pct)
     await load_markups()
     await m.answer(f"Markup for <code>{esc(parts[0])}</code> = <b>{pct.normalize():f}%</b>")
@@ -4219,7 +4272,7 @@ async def cmd_markups(m: Message):
     lines = [f"Default: <b>{C.MARKUP_PERCENT.normalize():f}%</b>"]
     try:
         prods = await get_products()
-        lines += [f"• <code>{esc(k)}</code> ({esc(nice(p['name']))}): <b>{MARKUPS.get(k, C.MARKUP_PERCENT).normalize():f}%</b>" for k, p in prods.items()]
+        lines += [f"• <code>{esc(k)}</code> ({esc(nice(p['name']))}): <b>{MARKUPS.get(k, C.MARKUP_PERCENT).normalize():f}%</b>" for k, p in prods.items() if not stock.local(k)]
     except Exception:
         lines += [f"• <code>{esc(k)}</code>: <b>{v.normalize():f}%</b>" for k, v in MARKUPS.items()]
     await m.answer("<b>Markups</b>\n" + "\n".join(lines))
@@ -4288,6 +4341,8 @@ async def run_alerts(bot: Bot):
         st, first = {}, True
     now, events, changed = time.time(), [], first
     for key, p in prods.items():
+        if stock.local(key):
+            continue  # transactional stock alerts have their own queue
         price, in_stock = unit_price(p), 1 if p["stock"] > 0 else 0
         cur = st.get(key)
         if cur is None:
@@ -5590,6 +5645,7 @@ def build_dp() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     dp.message.outer_middleware(UserMW())
     dp.callback_query.outer_middleware(UserMW())
+    dp.include_router(stock_admin.make_router(db, is_admin, show, ask, retry_prompt, answer_in))
     dp.include_router(bonus.make_router(is_admin, db))
     dp.include_router(offer.router)
     dp.include_router(RA.router)
@@ -5652,6 +5708,7 @@ def main():
             await offer.start(bot, db, is_admin, notify_admins)
             spawn(reconcile_store(bot))
             spawn(alert_watch(bot))
+            spawn(stock_admin.watch(bot, db, notify_admins, _broadcast_alert, ALERT_COOLDOWN, ALERT_MIN_DROP))
             spawn(join_watch(bot))
             if ccpay:
                 spawn(cc_reconcile(bot))  # polling mode has no webhook: reconciliation credits the deposits
@@ -5690,6 +5747,7 @@ def main():
             await RA.start()
         spawn(reconcile_store(bot))
         spawn(alert_watch(bot))
+        spawn(stock_admin.watch(bot, db, notify_admins, _broadcast_alert, ALERT_COOLDOWN, ALERT_MIN_DROP))
         spawn(join_watch(bot))
         if bp_enabled():
             log.info("Binance Pay (amount + Order ID verification) enabled")

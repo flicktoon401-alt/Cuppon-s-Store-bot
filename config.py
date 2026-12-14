@@ -18,7 +18,7 @@ def _req(name: str) -> str:
 BOT_TOKEN = _req("BOT_TOKEN")
 SUPABASE_URL = _req("SUPABASE_URL")
 SUPABASE_KEY = _req("SUPABASE_KEY")
-CUPPON_API_KEY = _req("CUPPON_API_KEY")
+CUPPON_API_KEY = os.getenv("CUPPON_API_KEY", "").strip()  # optional for own-stock stores
 CUPPON_API_BASE = os.getenv("CUPPON_API_BASE", "https://cupponhub.shop/reseller/api/").strip()
 
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}

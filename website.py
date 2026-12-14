@@ -39,6 +39,7 @@ from aiohttp import web
 import bonus
 from bestsellers import Bestsellers
 import config as C
+import stock
 import payment_qr
 import theme as T
 from cupponhub import delivery, APIError
@@ -812,7 +813,7 @@ def _order_json(row: dict) -> dict:
         "created_at": row.get("created_at"),
     }
     if st == "completed" and "items" in row:
-        out["items"] = [ctx.item_text(i) for i in (row.get("items") or [])]
+        out["items"] = [i if stock.local(row.get("product_key")) else ctx.item_text(i) for i in (row.get("items") or [])]
     return out
 
 
@@ -960,7 +961,7 @@ async def _flag_order(row, reason):
 async def _buy_locked(me, key, qty, idem, quoted):
     uid, user = me["uid"], me["user"]
     try:
-        p = (await ctx.get_products(force=True)).get(key)
+        p = await stock.lookup(ctx.db, ctx.get_products, key)
     except Exception:
         raise WErr(503, "The catalog is temporarily unavailable. Please try again shortly.")
     if not p or p["stock"] <= 0 or qty > ctx.qty_limit(p):
@@ -976,17 +977,26 @@ async def _buy_locked(me, key, qty, idem, quoted):
     held = ctx.markup(p["price"] * qty, key)
     oid = f"WB{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
     try:
-        reservation = await _rpc(
-            "reserve_order",
-            p_uid=uid,
-            p_id=oid,
-            p_idem=idem,
-            p_key=key,
-            p_name=p["name"],
-            p_qty=qty,
-            p_held=held,
-        )
+        if stock.local(key):
+            finished = await stock.buy(ctx.db, uid, p, qty, oid, idem)
+            if not finished["changed"]:
+                return await _receipt(uid, finished["order"])
+            row = finished["order"]
+            items, cost, charged = row["items"], Decimal(str(row["cost_usdt"])), Decimal(str(row["charged"]))
+        else:
+            reservation = await _rpc(
+                "reserve_order",
+                p_uid=uid,
+                p_id=oid,
+                p_idem=idem,
+                p_key=key,
+                p_name=p["name"],
+                p_qty=qty,
+                p_held=held,
+            )
     except DBError as e:
+        if "stock_changed" in str(e) or "price_changed" in str(e):
+            raise WErr(409, "Stock or price changed. Review your cart.", refresh=True)
         if "insufficient_balance" in str(e):
             bal = (await ctx.db.get_user(uid) or {}).get("balance") or 0
             raise WErr(
@@ -997,45 +1007,46 @@ async def _buy_locked(me, key, qty, idem, quoted):
                 need_inr=_num(_inr(held)),
             )
         raise
-    row = reservation["order"]
-    if not reservation["created"]:
-        return await _receipt(uid, row)
-    try:
-        result = await ctx.supplier.purchase(key, qty, idem)
-        order, items, cost = delivery(result, qty)
-        charged = min(ctx.markup(cost, key), held)
-    except APIError as e:
-        if e.status >= 500 or 0 < e.status < 400 or e.status == 408:
-            return await _flag_order(row, f"Supplier HTTP {e.status}")
+    if not stock.local(key):
+        row = reservation["order"]
+        if not reservation["created"]:
+            return await _receipt(uid, row)
         try:
-            await _rpc("finish_order", p_id=oid, p_status="failed", p_error=f"Supplier HTTP {e.status}")
+            result = await ctx.supplier.purchase(key, qty, idem)
+            order, items, cost = delivery(result, qty)
+            charged = min(ctx.markup(cost, key), held)
+        except APIError as e:
+            if e.status >= 500 or 0 < e.status < 400 or e.status == 408:
+                return await _flag_order(row, f"Supplier HTTP {e.status}")
+            try:
+                await _rpc("finish_order", p_id=oid, p_status="failed", p_error=f"Supplier HTTP {e.status}")
+            except Exception:
+                return await _flag_order(row, "Refund not confirmed")
+            if e.status in (0, 401, 402):
+                with suppress(Exception):
+                    await ctx.notify_admins(ctx.bot, f"Website supplier error {e.status}. Order {oid} refunded.")
+            raise WErr(
+                409,
+                "The supplier declined this order. The reservation was refunded.",
+                refunded=True,
+                refresh=True,
+            )
         except Exception:
-            return await _flag_order(row, "Refund not confirmed")
-        if e.status in (0, 401, 402):
-            with suppress(Exception):
-                await ctx.notify_admins(ctx.bot, f"Website supplier error {e.status}. Order {oid} refunded.")
-        raise WErr(
-            409,
-            "The supplier declined this order. The reservation was refunded.",
-            refunded=True,
-            refresh=True,
-        )
-    except Exception:
-        return await _flag_order(row, "Unconfirmed supplier response")
-    try:
-        finished = await _rpc(
-            "finish_order",
-            p_id=oid,
-            p_status="completed",
-            p_items=items,
-            p_cost=cost,
-            p_charge=charged,
-            p_supplier=order.get("order_id"),
-        )
-    except Exception:
-        return await _flag_order(
-            row, f"Settlement not confirmed for supplier order {str(order.get('order_id'))[:80]}"
-        )
+            return await _flag_order(row, "Unconfirmed supplier response")
+        try:
+            finished = await _rpc(
+                "finish_order",
+                p_id=oid,
+                p_status="completed",
+                p_items=items,
+                p_cost=cost,
+                p_charge=charged,
+                p_supplier=order.get("order_id"),
+            )
+        except Exception:
+            return await _flag_order(
+                row, f"Settlement not confirmed for supplier order {str(order.get('order_id'))[:80]}"
+            )
     if not finished["changed"]:
         return await _receipt(uid, finished["order"])
 

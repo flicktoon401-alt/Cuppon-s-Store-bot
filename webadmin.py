@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from aiohttp import web
 
 import config as C
+import stock
 import screens as S
 from db import SEGMENT_LABELS
 from fmt import RATE, both, inr_only, money, rs, usdt
@@ -209,6 +210,23 @@ label.mu{display:inline-flex;align-items:center}
 .auth .fld{display:flex;flex-direction:column;gap:7px;margin-bottom:14px}.auth .fld label{font-weight:620;font-size:13px}
 .auth .foot{color:#6f7b95;font-size:12.5px}
 
+.inv-jump{display:none!important}
+.inv-form h2{margin-top:0}
+.inv-form{min-width:0;scroll-margin-top:76px}
+.inv-form input,.inv-form textarea{min-width:0}
+.inv-name{overflow-wrap:anywhere;min-width:0}
+@media(max-width:1020px){
+.inv-jump{display:inline-flex!important}
+.inv-table table,.inv-table tbody{display:block}
+.inv-table thead{display:none}
+.inv-table tr{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px;padding:16px;border-bottom:1px solid var(--line)}
+.inv-table tr:last-child{border:0}
+.inv-table td{display:block;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:0;border:0}
+.inv-table td:first-child,.inv-table td:last-child{grid-column:1/-1}
+.inv-table td:last-child .btn{width:100%}
+.inv-table td:not(:first-child):not(:last-child)::before{display:block;content:attr(data-label);color:var(--mu);font-size:12px;margin-bottom:4px}
+.inv-table .person{white-space:normal;overflow-wrap:anywhere}
+}
 @media(max-width:1020px){.split{grid-template-columns:1fr}.two{grid-template-columns:1fr}.phone{position:static}}
 @media(max-width:860px){
 .app{grid-template-columns:1fr}
@@ -260,7 +278,7 @@ def ic(name: str, cls: str = "") -> str:
 
 
 NAV = [("", "Dashboard", "dash"), ("users", "Users", "users"), ("orders", "Orders", "orders"), ("deposits", "Deposits", "deposits"),
-       ("|", "Store", ""), ("pricing", "Pricing", "pricing"), ("promos", "Promo codes", "promos"),
+       ("|", "Store", ""), ("inventory", "My products", "pricing"), ("pricing", "Pricing", "pricing"), ("promos", "Promo codes", "promos"),
        ("|", "Bot", ""), ("screens", "Customize screens", "screens"), ("settings", "Settings", "settings"), ("broadcast", "Broadcast", "broadcast"), ("audit", "Audit log", "audit")]
 
 
@@ -506,6 +524,142 @@ async def r_deposits(x, status="", pg=0):
             + table(["Reference", "User", "Method", "Amount (₹)", "Amount ($)", "Status", "Wallet", "Created"], rows, "No deposits yet") + pager(f"{x.p}/deposits", pg, more, f"&status={e(status)}"))
 
 
+def inventory_table(labels, rows, empty):
+    if not rows:
+        return table(labels, rows, empty)
+    header = "".join(f"<th>{e(label)}</th>" for label in labels)
+    body = ""
+    for row in rows:
+        cells = "".join(f'<td data-label="{e(label)}">{value}</td>' for label, value in zip(labels, row))
+        body += "<tr>"+cells+"</tr>"
+    return f'<div class="tw inv-table"><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+INVENTORY_UPLOAD = r"""
+<label class="k">Paste stock or choose a TXT file
+<input id="stock-file" type="file" accept=".txt,text/plain" style="display:block;width:100%;margin:6px 0 12px">
+</label>
+<textarea aria-label="Stock entries" name="items" rows="9" required spellcheck="false" autocomplete="off"
+          style="width:100%" placeholder="One unique entry per unit"></textarea>
+<p id="stock-size" role="status" class="k">0 items</p>
+<p class="d">Use UTF-8 text, up to 500 items and 512 KB. Previously sold, removed and duplicate entries are skipped.</p>
+<button class="btn">Import stock</button>
+<p class="d">Stock added to a published product goes on sale immediately.</p>
+<script>
+(() => {
+  const file = document.getElementById('stock-file'), form = file.form;
+  const box = form.elements.items, count = document.getElementById('stock-size');
+  function update() {
+    const split = /^[ \t]*---[ \t]*$/m;
+    const items = box.value.split(split.test(box.value) ? split : '\n').map(v => v.trim()).filter(Boolean);
+    const unique = new Set(items).size;
+    let error = '';
+    if (items.length > 500 || new Blob([box.value]).size > 524288) error = 'Maximum 500 entries or 512 KB per batch.';
+    else if (items.some(v => [...v].length > 2000)) error = 'An entry is longer than 2,000 characters.';
+    else if (!items.length && box.value) error = 'Add at least one entry.';
+    count.textContent = error || (unique + ' unique in this batch · ' + (items.length-unique) + ' duplicates');
+    box.setCustomValidity(error);
+  }
+  box.addEventListener('input', update);
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    file.value = '';
+    if (f.size > 524288 || !f.name.toLowerCase().endsWith('.txt')) {
+      alert('Select a .txt file up to 512 KB.'); return;
+    }
+    if (box.value && !confirm('Replace the text in this form with the contents of the file?')) return;
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    try {
+      const lines = new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
+      if (!lines.trim()) throw new Error();
+      box.value = lines;
+      update();
+    } catch (_) {
+      alert('Choose a non-empty UTF-8 text file.');
+    } finally {
+      submit.disabled = false;
+    }
+  });
+})();
+</script>
+"""
+
+
+def inventory_form(x, p):
+    key = p.get("key", "")
+    action = "edit" if key else "create"
+    labels = ("Product name", "Category", "Selling price · USDT", "Cost · USDT",
+              "Maximum per order", "Low stock alert at")
+    attrs = ('maxlength="80"', 'maxlength="28"', 'type="number" min="0.000001" step="0.000001"',
+             'type="number" min="0" step="0.000001"', 'type="number" min="1" max="100"',
+             'type="number" min="0" max="100000"')
+    fields = ""
+    for k, label, attr in zip(stock.FIELDS, labels, attrs):
+        fields += (f'<label class="k">{label}<input name="{k}" {attr} value="{e(p[k])}"'
+                   ' style="display:block;width:100%;margin-top:6px" required></label>')
+    return (f'<form class="panel inv-form" method="post" action="{x.p}/inventory">'
+            + hidden(x.csrf, action=action, key=key, revision=p.get("revision", ""))
+            + f'<h2>Product details</h2><div class="two">{fields}</div>'
+            '<label class="k" style="display:block;margin-top:16px">Description'
+            f'<textarea name="description" rows="4" maxlength="400" style="width:100%;margin-top:6px">{e(p["description"])}</textarea></label>'
+            '<p class="d">Customers pay the fixed selling price. Cost is private and used for profit and referral calculations.</p>'
+            f'<button class="btn">{"Save changes" if key else "Create draft"}</button></form>')
+
+
+async def r_inventory(x, key):
+    url = x.p + "/inventory"
+    back = f'<a class="btn g" href="{url}">All products</a>'
+    if key == "new":
+        return head("Add product", "Create a draft and add stock before publishing.", back) + inventory_form(x, stock.DEFAULTS)
+    if key and not stock.KEY.fullmatch(key):
+        raise stock.StockError("Choose a product from My products.")
+    products = await stock.listings(x.db, key or None, admin=True)
+    if not key:
+        live = [p for p in products if p["active"]]
+        cards = (kpi("Live products", len(live), f"{len(products)-len(live)} hidden", "pricing", True)
+                 + kpi("In stock", sum(p["available"] for p in products), "Including hidden products", "inbox")
+                 + kpi("Delivered", sum(p["sold"] for p in products), "All channels", "cart")
+                 + kpi("Needs stock", sum(p["available"] <= p["low_at"] for p in live), "Low or sold out", "orders"))
+        rows = []
+        for p in products:
+            label = stock.status(p)
+            tone = {"Sold out": "bad", "Low stock": "warn", "Live": "ok"}.get(label, "")
+            rows.append([person(p["name"], e(p["category"])), f'<span class="pill {tone}">{label}</span>',
+                         e(p["price"]), p["available"], p["sold"], "On" if p["reseller"] else "Off",
+                         f'<a class="btn g s" href="{url}?key={p["key"]}">Manage</a>'])
+        return (head("My products", "Manage digital stock for instant delivery.",
+                     f'<a class="btn" href="{url}?key=new">+ Add product</a>')
+                + f'<div class="grid">{cards}</div><h2>Inventory</h2>'
+                + inventory_table(["Product", "Status", "USDT", "Available", "Sold", "Reseller API", ""], rows,
+                        "Add a product to start selling your own stock."))
+    if not products:
+        raise stock.StockError("Product not found.")
+    p = products[0]
+    title = head(f'<span class="inv-name">{e(p["name"])}</span>', f'{stock.status(p)} · {p["available"]} available · {p["sold"]} delivered · <code>{key}</code>', back)
+    def action(label, cmd, style="g", batch=None):
+        confirm = (' onsubmit="return confirm(&quot;Permanently remove all unused entries from this batch? '
+                   'These entries cannot be imported again.&quot;)"' if batch else "")
+        return (f'<form method="post" action="{url}" style="margin:0"{confirm}>'
+                + hidden(x.csrf, key=key, action=cmd, batch=batch or "")
+                + f'<button class="btn {style}">{label}</button></form>')
+
+    toggle = action("Pause sales", "pause", "r") if p["active"] else action("Publish", "publish", "")
+    api = action("Disable reseller API", "api_off") if p["reseller"] else action("Enable reseller API", "api_on")
+    upload = (f'<form class="panel inv-form" method="post" action="{url}" autocomplete="off" id="stock-import">'
+              + hidden(x.csrf, key=key, action="import")
+              + '<h2>Add stock</h2><p>Paste one item per line. For multiline entries, put <code>---</code> on a separate line between items.</p>'
+              + INVENTORY_UPLOAD + '</form>')
+    jump = '<a class="btn inv-jump" href="#stock-import">+ Add stock</a>'
+    batches = await stock.rpc(x.db, "batches", p_key=key)
+    rows = [[when(b["created_at"]), e(b["batch"]), b["ready"], b["sold"], b["withdrawn"],
+             action("Remove unused", "withdraw", "r s", b["batch"]) if b["ready"] else "—"] for b in batches]
+    return (title + f'<div class="row">{jump}{toggle}{api}</div><div class="two">{inventory_form(x, p)}{upload}</div>'
+            + "<h2>Import history</h2>" + inventory_table(["Date", "Batch", "Available", "Sold", "Removed", ""], rows,
+                                              "Import your first batch above."))
+
+
 async def r_pricing(x):
     try:
         prods = await x.get_products()
@@ -514,6 +668,8 @@ async def r_pricing(x):
     rows = []
     for p in sorted(prods.values(), key=lambda p: p["name"].lower()):
         k = p["key"]
+        if stock.local(k):
+            continue
         pct = x.MARKUPS.get(k)
         eff = x.markup(p["price"], k)
         rows.append([person(p["name"], f'<code style="font-size:11px">{e(k)}</code>', p["name"]), "$" + money(p["price"]),
@@ -527,7 +683,7 @@ async def r_pricing(x):
            f'<div class="d">Used for every ₹ price and for UPI conversion.</div></div>'
            f'<div class="card"><div class="k">Default markup</div><form method="post" action="{x.p}/pricing/markup" class="row">{hidden(x.csrf)}'
            f'<input name="pct" type="number" step="0.01" min="0" value="{C.MARKUP_PERCENT.normalize():f}"><span class="mu">%</span><button class="btn">Save markup</button></form>'
-           f'<div class="d">Applies to every product without its own markup.</div></div></div>')
+           f'<div class="d">Applies to supplier products without a custom markup.</div></div></div>')
     return (head("Pricing", "Sell price = supplier price × (1 + markup).") + top + "<h2>Products</h2>"
             + table(["Product", "Supplier price", "Markup", "Sell price", "Stock", "Set markup"], rows, "Catalog unavailable. The supplier API did not respond."))
 
@@ -923,6 +1079,23 @@ def setup(app: web.Application, ctx):
     async def h_deposits(request, x, form):
         return render(request, x, "Deposits", await r_deposits(x, request.query.get("status", ""), pgn(request)), "deposits")
 
+    async def h_inventory(request, x, form):
+        key = request.query.get("key", "")
+        try:
+            body = await r_inventory(x, key)
+        except stock.StockError as exc:
+            body = head("My products", e(exc))
+        return render(request, x, "My products", body, "inventory")
+
+    async def p_inventory(request, x, form):
+        action, key = form.get("action", ""), form.get("key", "")
+        try:
+            result = await stock.manage(x.db, "web", action, key, form)
+        except stock.StockError as exc:
+            target = "?key=new" if action == "create" else ("?key="+key if stock.KEY.fullmatch(key) else "")
+            flash_redirect("/inventory"+target, str(exc), False)
+        flash_redirect("/inventory?key="+result["key"], stock.result_text(action, result))
+
     async def h_pricing(request, x, form):
         return render(request, x, "Pricing", await r_pricing(x), "pricing")
 
@@ -976,6 +1149,8 @@ def setup(app: web.Application, ctx):
     async def p_prod(request, x, form):
         r = parse_dec(form.get("pct"))
         key = form.get("key", "")
+        if stock.local(key):
+            flash_redirect("/inventory", "Edit the fixed price in My products.", False)
         if r is None or not key:
             flash_redirect("/pricing", "Enter a valid percentage.", False)
         await x.db.set_markup(key, r)
@@ -1086,10 +1261,10 @@ def setup(app: web.Application, ctx):
     R.add_post(P + "/login", login_post)
     R.add_post(P + "/logout", authed(logout))
     for path, fn in [("", h_dash), ("/", h_dash), ("/users", h_users), ("/users/{uid}", h_user), ("/orders", h_orders), ("/deposits", h_deposits),
-                     ("/pricing", h_pricing), ("/settings", h_settings), ("/screens", h_screens), ("/screens/{sid}", h_screens), ("/promos", h_promos),
+                     ("/inventory", h_inventory), ("/pricing", h_pricing), ("/settings", h_settings), ("/screens", h_screens), ("/screens/{sid}", h_screens), ("/promos", h_promos),
                      ("/broadcast", h_broadcast), ("/audit", h_audit)]:
         R.add_get(P + path, authed(fn))
-    for path, fn in [("/users/{uid}/balance", p_balance), ("/users/{uid}/ban", p_ban), ("/pricing/rate", p_rate), ("/pricing/markup", p_markup),
+    for path, fn in [("/users/{uid}/balance", p_balance), ("/users/{uid}/ban", p_ban), ("/inventory", p_inventory), ("/pricing/rate", p_rate), ("/pricing/markup", p_markup),
                      ("/pricing/product", p_prod), ("/pricing/product/del", p_prod_del), ("/settings", p_settings), ("/screens/{sid}", p_screen),
                      ("/screens/{sid}/reset", p_screen_reset), ("/promos/new", p_promo_new), ("/promos/{code}/toggle", p_promo_toggle),
                      ("/promos/{code}/delete", p_promo_del), ("/broadcast", p_broadcast)]:

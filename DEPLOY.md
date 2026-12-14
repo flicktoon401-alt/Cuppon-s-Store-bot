@@ -1,4 +1,8 @@
-# Cuppon's Store v60
+# Cuppon's Store v61
+
+V60 ke baad Supabase mein [upgrade_v61.sql](upgrade_v61.sql) run karein. [My products setup](V61.md) mein direct delivery aur alert settings milengi. Fresh install ke liye schema.sql mein V61 included hai.
+
+## Previous release notes · v60
 
 **v59 se upgrade:** Pehle Supabase par `upgrade_v60.sql` run karein. Migration ke bina naya bot start nahi hoga. [V60 deployment steps](V60.md) dekhein. Fresh install ke liye updated `schema.sql` kaafi hai.
 
@@ -35,7 +39,7 @@ Is release ke liye naya SQL ya environment variable required nahi hai. `website.
 
 ## Server settings
 
-- Required values are `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` (server-side service role) and `CUPPON_API_KEY`. Use the existing provider configuration. Set `ADMIN_IDS` so review alerts reach the intended admins.
+- Required values are `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` (server-side service role). Set `CUPPON_API_KEY` to keep supplier products enabled. Set `ADMIN_IDS` so review alerts reach the intended admins.
 - Set `BOT_NAME`, `SUPPORT_USERNAME`, `MARKUP_PERCENT` and `INR_PER_USD` for your store. The admin's saved settings may override startup defaults. The price in USDT determines the charge. The rupee equivalent uses the current rate.
 - Use a stable random `WEB_SECRET` on Render. Keep tokens and keys in server environment settings. Never put secrets in browser code or the ZIP.
 - Email accounts support optional signup verification. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` to enable it. Without SMTP, signup works without email verification. Password recovery still needs support.

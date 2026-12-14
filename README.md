@@ -1,12 +1,15 @@
-# Cuppon's Store v60 — Telegram bot and storefront
+# Cuppon's Store v61 — Telegram bot and storefront
+
+Manage your own digital products in **Admin → My products** or use /stock in a private Telegram chat. [V61 setup and inventory guide](V61.md) covers direct delivery, stock alerts and optional reseller access.
 
 The dark storefront shows up to five in-stock subscriptions with their catalog prices. Select a card for details, or swipe to compare plans on mobile. The web wallet supports Razorpay UPI and Binance Pay. React and Motion add an animated storefront, cart feedback and payment transitions. The compiled browser assets are included.
 
 | Current Supabase setup | Run in the SQL Editor before deploying |
 | --- | --- |
-| v58 or v59 | [upgrade_v60.sql](upgrade_v60.sql) |
-| v56 or v57 | [upgrade_v58.sql](upgrade_v58.sql), then [upgrade_v60.sql](upgrade_v60.sql) |
-| v55 | [upgrade_v56.sql](upgrade_v56.sql) followed by [upgrade_v58.sql](upgrade_v58.sql), then [upgrade_v60.sql](upgrade_v60.sql) |
+| v60 | [upgrade_v61.sql](upgrade_v61.sql) |
+| v58 or v59 | [upgrade_v60.sql](upgrade_v60.sql), then [upgrade_v61.sql](upgrade_v61.sql) |
+| v56 or v57 | [upgrade_v58.sql](upgrade_v58.sql), then [upgrade_v60.sql](upgrade_v60.sql), then [upgrade_v61.sql](upgrade_v61.sql) |
+| v55 | [upgrade_v56.sql](upgrade_v56.sql) followed by [upgrade_v58.sql](upgrade_v58.sql), then [upgrade_v60.sql](upgrade_v60.sql), then [upgrade_v61.sql](upgrade_v61.sql) |
 | Fresh installation | [schema.sql](schema.sql) |
 
 Read [V60 deployment and checks](V60.md) before switching versions. Deploy the full project with the updated Python requirements. See [payment settings, setup and local demo](DEPLOY.md).

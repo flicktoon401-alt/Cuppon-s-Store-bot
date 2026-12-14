@@ -405,6 +405,8 @@ def category_of(p: dict) -> str:
     put every VPN product under Software, since "vpn" was in the Software
     keyword list."""
     c = raw_category(p)
+    if c and p.get("own"):
+        return c
     if c:
         cl = c.strip().lower()
         generic = ("stream", "music", "ai tool", "software", "gaming", "social",

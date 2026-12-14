@@ -348,7 +348,7 @@ async def stock_loop():
                 old = json.loads(raw) if raw else None
             except ValueError:
                 old = None
-            cur = {k: max(int(p.get("stock", 0)), 0) for k, p in prods.items()}
+            cur = {k: max(int(p.get("stock", 0)), 0) for k, p in prods.items() if not p.get("own")}
             if old is None:  # first run only records the stock: no flood
                 await ctx.db.set_setting("feed_stock", json.dumps(cur))
             else:
