@@ -75,11 +75,12 @@ function Spotlight({ plans }) {
         : Math.ceil((node.scrollLeft - 2) / step) - 1;
     node.scrollTo({ left: Math.floor(next * step), behavior: reduce ? 'instant' : 'smooth' });
   }
+  const heading = plans[0]?.bestseller ? 'Best sellers' : 'Featured plans';
   if (!plans.length) return <h1 id="headline">Digital subscriptions</h1>;
   return (
     <>
       <div className="shelf-head">
-        <h1 id="headline">{reduce ? "Featured plans" : <ShinyText text="Featured plans" color="#faf7ff" shineColor="#b897ff" delay={4} />}</h1>
+        <h1 id="headline">{reduce ? heading : <ShinyText text={heading} color="#faf7ff" shineColor="#b897ff" delay={4} />}</h1>
         <button data-act="browse" className="browse-link">
           Browse all <Icon name="arrow-down" />
         </button>

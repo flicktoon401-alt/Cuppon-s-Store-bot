@@ -108,18 +108,21 @@ const covers = new Map([
   ['Education', 'mac'],
   ['Software', 'mac'],
 ]);
-function spotlightPlans() {
+function spotlightPlans(bestsellers = []) {
+  const byKey = new Map(state.products.map(p => [p.key, p]));
+  const sold = bestsellers.map(key => byKey.get(key)).filter(p => p && inStock(p));
   const seen = new Set();
   const plans = [];
-  for (const p of state.products) {
+  for (const p of sold.length ? sold : state.products) {
     if (!inStock(p)) continue;
     const name = planName(p);
     const group = p.brand || name.title.toLowerCase();
-    if (seen.has(group) || name.title.length > 40) continue;
+    if (!sold.length && (seen.has(group) || name.title.length > 40)) continue;
     seen.add(group);
     const cover = covers.get(p.category) || 'digital';
     plans.push({
       ...name,
+      bestseller: sold.length > 0,
       key: p.key,
       brand: p.brand,
       symbol: hasLocalLogo(p.brand) ? p.brand : null,
@@ -236,7 +239,7 @@ async function load(refresh = false) {
   const btn = $('[data-act=reload]');
   btn.disabled = true;
   try {
-    const { products, rate } = await api(refresh ? '/products?refresh=1' : '/products');
+    const { products, rate, bestsellers } = await api(refresh ? '/products?refresh=1' : '/products');
     // Show one plan per featured brand before repeated variants.
     const seen = new Set();
     function rank(p) {
@@ -252,7 +255,7 @@ async function load(refresh = false) {
     $('#rate').textContent = 'Wallet rate · 1 USDT = ' + rupees(rate);
     $('#updated').textContent =
       'Refresh catalog · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    featuredPlans = spotlightPlans();
+    featuredPlans = spotlightPlans(bestsellers);
     ready = true;
     showPlans?.(featuredPlans);
     drawCategories();

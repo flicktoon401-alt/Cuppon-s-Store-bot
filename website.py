@@ -37,6 +37,7 @@ import httpx
 from aiohttp import web
 
 import bonus
+from bestsellers import Bestsellers
 import config as C
 import payment_qr
 import theme as T
@@ -424,6 +425,7 @@ async def h_config(request):
 
 
 _refresh_lock = asyncio.Lock()
+_bestsellers = Bestsellers()
 
 
 async def h_products(request):
@@ -442,7 +444,8 @@ async def h_products(request):
         (_pub(p) for p in prods.values()),
         key=lambda x: (x["stock"] <= 0, x["category"].lower(), x["name"].lower()),
     )
-    resp = _json({"ok": True, "products": items, "rate": _num(RATE["inr"])})
+    popular = await _bestsellers.available(ctx.db, items)
+    resp = _json({"ok": True, "bestsellers": popular, "products": items, "rate": _num(RATE["inr"])})
     resp.enable_compression()
     return resp
 
@@ -994,6 +997,7 @@ async def _buy_locked(me, key, qty, idem, quoted):
     if not finished["changed"]:
         return await _receipt(uid, finished["order"])
 
+    _bestsellers.invalidate()
     ref_id = user.get("referred_by")
     if ref_id:
         com = ((charged - cost) * C.REFERRAL_PERCENT / 100).quantize(SIX, rounding=ROUND_DOWN)
