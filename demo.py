@@ -75,6 +75,12 @@ class DemoDB:
                 )
             ]
         b = body
+        if path == "/rpc/web_reset_password":
+            for account in self.accounts:
+                if account["id"] == b["p_id"] and account["pass_hash"] == b["p_old"]:
+                    account["pass_hash"] = b["p_new"]
+                    return True
+            return False
         if path == "/rpc/web_create_account":
             aid = len(self.accounts) + 1
             self.accounts.append(

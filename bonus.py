@@ -44,31 +44,6 @@ async def load(db):
         ELIG.update(int(x) for x in json.loads(el))
 
 
-async def _save_elig(db):
-    await db.set_setting(KEY_ELIG, json.dumps(sorted(ELIG)))
-
-
-async def take(db, uid: int, inr_amt: Decimal) -> Decimal:
-    """Bonus (USDT) for this user's deposit. Uses up their one bonus only if a bonus is actually paid."""
-    if int(uid) not in ELIG:
-        return Decimal(0)
-    b = bonus_usd(inr_amt)
-    if b > 0:
-        ELIG.discard(int(uid))
-        try:
-            await _save_elig(db)
-        except Exception:
-            log.exception("bonus save")
-    return b
-
-
-async def give_back(db, uid: int):
-    """The deposit credit failed after take(): the user keeps their bonus for the retry."""
-    ELIG.add(int(uid))
-    with suppress(Exception):
-        await _save_elig(db)
-
-
 async def _save(db):
     await db.set_setting(KEY, json.dumps({"on": CFG["on"], "tiers": [[str(a), str(b), c] for a, b, c in CFG["tiers"]]}))
 
@@ -215,10 +190,9 @@ async def _send_all(bot, admin_id: int, db):
             try:
                 text, mk = offer_message(u.get("first_name") or "")
                 await _send(bot, int(u["tg_id"]), text, mk)
+                await db._req("POST", "/rpc/store_offer_bonus", body={"p_uid": u["tg_id"]})
                 ELIG.add(int(u["tg_id"]))
                 ok += 1
-                if ok % 25 == 0:
-                    await _save_elig(db)
             except TelegramForbiddenError:
                 blocked += 1
             except Exception as e:
@@ -226,7 +200,6 @@ async def _send_all(bot, admin_id: int, db):
                     await asyncio.sleep(int(e.retry_after) + 1)
                 failed += 1
             await asyncio.sleep(0.05)
-        await _save_elig(db)
     except Exception:
         log.exception("bonus send-all")
     finally:

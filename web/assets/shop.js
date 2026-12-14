@@ -231,7 +231,16 @@ function view(mode) {
     node.setAttribute('aria-pressed', node.dataset.act === mode);
   save('cupponsView', mode);
 }
-async function load(refresh = false) {
+let lastLoad = 0;
+function refreshVisibleCatalog() {
+  if (ready && !document.hidden && !document.querySelector('dialog[open]') &&
+      !query.value && !onlySaved && !document.querySelector('[data-act=reload]').disabled &&
+      Date.now() - lastLoad >= 60000) load(false, true);
+}
+setInterval(refreshVisibleCatalog, 10000);
+document.addEventListener('visibilitychange', refreshVisibleCatalog);
+async function load(refresh = false, background = false) {
+  lastLoad = Date.now();
   if (!ready) {
     grid.innerHTML = '<div class="skeleton"></div>'.repeat(8);
     $('.hero').hidden = false;
@@ -240,6 +249,7 @@ async function load(refresh = false) {
   btn.disabled = true;
   try {
     const { products, rate, bestsellers } = await api(refresh ? '/products?refresh=1' : '/products');
+    if (background && (document.querySelector('dialog[open]') || query.value || onlySaved)) return;
     // Show one plan per featured brand before repeated variants.
     const seen = new Set();
     function rank(p) {
@@ -265,7 +275,7 @@ async function load(refresh = false) {
     if (!ready) {
       grid.innerHTML = empty('cloud', 'Catalog unavailable', e.message, 'reload', 'Try again');
       $('.hero').hidden = true;
-    } else toast(e.message);
+    } else if (!background) toast(e.message);
   } finally {
     btn.disabled = false;
   }

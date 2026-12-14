@@ -36,7 +36,7 @@ import website as WEB
 import screens as S
 import theme as T
 import webadmin
-from cupponhub import APIError, APIUncertain, CupponAPI
+from cupponhub import delivery, uncertain, APIError, APIUncertain, CupponAPI
 from db import DB, DBError, SEGMENT_LABELS
 from fmt import inr_only, RATE, both, inr, money, rs, usdt
 from binancepay import BinancePay, BinancePayError
@@ -977,7 +977,7 @@ async def msg_custom_qty(m: Message, state: FSMContext, dbuser: dict):
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * int(v), key):
         await remember_pending(m.from_user.id, p, int(v))
     if HOWTO.get(key):
-        t, k = terms_view(p, int(v))
+        t, k = terms_view(p, int(v), m.from_user.id)
     else:
         t, k = confirm_view(dbuser, p, int(v))
     await answer_in(m, state, t, k)
@@ -1042,6 +1042,22 @@ async def cb_lang_set(cb: CallbackQuery, dbuser: dict, state: FSMContext):
 
 
 # ───────────────────────── 6. confirm (receipt) ─────────────────────────
+# Short opaque callbacks fit Telegram's 64-byte limit. A restart expires open quotes.
+_quotes = {}
+
+
+def quote_button(uid, p, qty, total):
+    now = time.monotonic()
+    while _quotes:
+        oldest = next(iter(_quotes))
+        if len(_quotes) < 20000 and _quotes[oldest][0] > now:
+            break
+        del _quotes[oldest]
+    token = uuid.uuid4().hex
+    _quotes[token] = (now + 600, uid, p["key"], qty, total, HOWTO.get(p["key"]))
+    return "buy:" + token
+
+
 def confirm_view(user: dict, p: dict, qty: int):
     est = markup(p["price"] * qty, p["key"])
     bal = Decimal(user["balance"])
@@ -1049,7 +1065,7 @@ def confirm_view(user: dict, p: dict, qty: int):
     v = dict(brand=brand_tag(p), name=esc(nice(p["name"])), qty=qty, total=both(est), balance=rs(bal, up=False))
     if bal >= est:
         text = S.render("confirm", C.BOT_NAME, after=rs(bal - est, up=False), **v)
-        k = kb([sb("confirm", "pay", f"buy:{p['key']}:{qty}", "success", total=usdt(est))], back)
+        k = kb([sb("confirm", "pay", quote_button(user["tg_id"], p, qty, est), "success", total=usdt(est))], back)
     else:
         text = S.render("confirm_short", C.BOT_NAME, short=rs(est - bal), **v)
         k = kb([sb("confirm_short", "add", "dep", "primary")], back)
@@ -1073,7 +1089,7 @@ async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * qty, key):
         await remember_pending(cb.from_user.id, p, qty)
     if HOWTO.get(key):  # product has terms / how-to: show them first, "I Agree" goes on to the payment
-        t, k = terms_view(p, qty)
+        t, k = terms_view(p, qty, cb.from_user.id)
         return await show(cb, t, k, KEEP)
     t, k = confirm_view(dbuser, p, qty)
     await show(cb, t, k, KEEP)
@@ -1082,14 +1098,14 @@ async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
 RULE = "━━━━━━━━━━━━━━━"
 
 
-def terms_view(p: dict, qty: int):
+def terms_view(p: dict, qty: int, uid: int):
     """Terms of Service screen shown after the quantity is chosen and before paying."""
     key = p["key"]
     est = markup(p["price"] * qty, key)
     text = (f"\U0001F4CB <b>Terms of Service</b>\n\n{RULE}\n{HOWTO[key]}\n{RULE}\n\n"
             f"<blockquote>{brand_tag(p)} {esc(nice(p['name']))} × {qty}\nTotal  <b>{both(est)}</b></blockquote>\n"
             "Tap <b>I Agree — Pay Now</b> to confirm.")
-    k = kb([btn("I Agree — Pay Now", f"buy:{key}:{qty}", "success", icon="check")], nav(f"pq:{key}:{qty}"))
+    k = kb([btn("I Agree — Pay Now", quote_button(uid, p, qty, est), "success", icon="check")], nav(f"pq:{key}:{qty}"))
     return text.replace("\n ", "\n").replace("<blockquote> ", "<blockquote>").strip(), k
 
 
@@ -1165,9 +1181,12 @@ API_ERR_TEXT = {
 
 @router.callback_query(F.data.startswith("buy:"))
 async def cb_buy(cb: CallbackQuery, dbuser: dict):
-    key, qty_s = cb.data[4:].rsplit(":", 1)
-    qty = int(qty_s)
     uid = cb.from_user.id
+    token = cb.data[4:]
+    quote = _quotes.get(token)
+    if not quote or quote[1] != uid or quote[0] <= time.monotonic():
+        return await cb.answer("Quote expired or already submitted. Check My Orders before buying again.", show_alert=True)
+    _, _, key, qty, quoted, terms = quote
     lock = locks[uid]
     if lock.locked():
         await cb.answer("Your previous order is still processing.", show_alert=True)
@@ -1187,84 +1206,64 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
             return
 
         held = markup(p["price"] * qty, key)
+        if held != quoted or held <= 0 or terms != HOWTO.get(key):
+            _quotes.pop(token, None)
+            return await show(cb, "Price or terms changed. Review the product before paying.",
+                              kb([btn("Review product", f"pq:{key}:{qty}")], nav()), KEEP)
+        if _quotes.pop(token, None) is None:
+            return
+        order_id = f"CH{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
+        idem = "bot-" + token
         try:
-            await db.adjust_balance(uid, -held)
+            reserved = await db.reserve(uid, order_id, idem, p, qty, held)
+            if not reserved["created"]:
+                return await show(cb, "Already submitted. Check My Orders.", kb(nav("ord:0")), KEEP)
         except DBError as e:
             if "insufficient_balance" in str(e):
                 await remember_pending(uid, p, qty)
                 await show(cb, S.render("insufficient", C.BOT_NAME), kb([sb("insufficient", "add", "dep", "primary")], nav()), KEEP)
                 return
             log.exception("hold failed")
-            await show(cb, S.render("order_error", C.BOT_NAME), back_to_shop("order_error"), KEEP)
-            return
-
-        order_id = f"CH{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:8].upper()}"
-        idem = f"bot-{order_id}"
-        try:
-            await db.create_order(
-                {
-                    "order_id": order_id, "tg_id": uid, "product_key": key, "product_name": p["name"],
-                    "quantity": qty, "held": held, "idem_key": idem, "status": "pending",
-                }
-            )
+            return await show(cb, "Could not confirm reservation. Check My Orders.", kb(nav("ord:0")), KEEP)
         except Exception:
-            log.exception("create_order failed")
-            await db.adjust_balance(uid, held)
-            await show(cb, S.render("order_error", C.BOT_NAME), back_to_shop("order_error"), KEEP)
-            return
+            log.exception("reservation uncertain")
+            return await show(cb, "Check My Orders before retrying.", kb(nav("ord:0")), KEEP)
 
-        # loading state: one short line, the animated emoji moves by itself (no progress bar / edit loop)
-        await show(cb, S.render("order_processing", C.BOT_NAME), None, KEEP)
+        async def review(reason):
+            with suppress(Exception):
+                await db.settle(order_id, "review", error=reason)
+            await notify_admins(cb.bot, f"Check order {order_id} for {uid} with supplier before settling. Ref: {idem}")
+            await show(cb, S.render("order_verifying", C.BOT_NAME, order_id=order_id),
+                       kb([ssupport("order_verifying", "support")], nav()), KEEP)
 
+        with suppress(Exception):
+            await show(cb, S.render("order_processing", C.BOT_NAME), None, KEEP)
         try:
-            res = await api.purchase(key, qty, idem)
+            o, items, cost = delivery(await api.purchase(key, qty, idem), qty)
+            charged = min(markup(cost, key), held)
         except APIError as e:
-            await db.adjust_balance(uid, held)
-            await db.update_order(order_id, {"status": "failed", "error": f"{e.status}:{e.code}"})
-            if e.status in (401, 402, 0) or e.status >= 500:
-                await notify_admins(cb.bot, f"<b>Supplier API problem</b>\nHTTP {e.status} <code>{esc(e.code)}</code>\nOrder {order_id} was refunded to user {uid}.")
+            if uncertain(e.status):
+                return await review(f"Supplier HTTP {e.status}")
+            try:
+                await db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+            except Exception:
+                return await review("Refund not confirmed")
+            if e.status in (401, 402, 0):
+                await notify_admins(cb.bot, f"Supplier HTTP {e.status}, order {order_id} refunded.")
             msg = API_ERR_TEXT.get(e.status, "Product is temporarily unavailable.")
             await show(cb, S.render("order_failed", C.BOT_NAME, reason=esc(msg)), back_to_shop("order_failed"), KEEP)
             return
-        except Exception as e:  # APIUncertain or unexpected → never refund blindly
-            log.exception("purchase uncertain")
-            await db.update_order(order_id, {"status": "review", "error": repr(e)[:300]})
-            await notify_admins(
-                cb.bot,
-                f"{E('warning')} <b>Order needs manual review</b>\n<code>{order_id}</code>\nUser: <code>{uid}</code>\n"
-                f"Idempotency key: <code>{idem}</code>\nHeld: ${money(held)}\n"
-                "CupponHub panel check karo, phir user ka balance manually fix karo.",
-            )
-            await show(
-                cb,
-                S.render("order_verifying", C.BOT_NAME, order_id=order_id),
-                kb([ssupport("order_verifying", "support")], nav()),
-                KEEP,
-            )
-            return
+        except Exception:
+            return await review("Unconfirmed or incomplete supplier response")
 
-        o = res["order"]
-        items = o.get("items", [])
-        cost = Decimal(str(o["total_usdt"]))
-        charged = min(markup(cost, key), held)
-        refund = held - charged
         try:
-            await db.update_order(
-                order_id,
-                {
-                    "status": "completed", "items": items, "cost_usdt": cost, "charged": charged,
-                    "api_order_id": o.get("order_id"), "completed_at": datetime.now(timezone.utc).isoformat(),
-                },
-            )
+            settled = await db.settle(order_id, "completed", items=items, cost=cost,
+                                      charge=charged, supplier=o.get("order_id"))
         except Exception:
-            log.exception("update_order failed after success")
-            await notify_admins(cb.bot, f"DB update failed after API success. Order {order_id}, API {o.get('order_id')}")
-        try:
-            new_bal = await db.adjust_balance(uid, refund, charged)
-        except Exception:
-            log.exception("settle failed")
-            new_bal = None
-            await notify_admins(cb.bot, f"Settlement failed for {order_id} (user {uid}, refund ${money(refund)}, charge ${money(charged)}).")
+            return await review("Settlement unconfirmed")
+        if not settled["changed"]:
+            return await show(cb, "Order completed. Open My Orders.", kb(nav("ord:0")), KEEP)
+        new_bal = Decimal(str(settled["balance"]))
 
         ref_id = dbuser.get("referred_by")
         if ref_id and new_bal is not None:
@@ -1412,7 +1411,8 @@ async def cb_resume_buy(cb: CallbackQuery, dbuser: dict, state: FSMContext):
         return await show(cb, S.render("unavailable", C.BOT_NAME), kb(nav("shop")))
     if info["short"] > 0:
         return await cb_dep(cb, state, fresh)
-    t, k = confirm_view(fresh, info["p"], info["qty"])
+    t, k = (terms_view(info["p"], info["qty"], cb.from_user.id) if HOWTO.get(info["p"]["key"])
+            else confirm_view(fresh, info["p"], info["qty"]))
     await show(cb, t, k, KEEP)
 
 
@@ -1601,37 +1601,19 @@ web_credit_lock = asyncio.Lock()
 
 
 async def credit_deposit(bot: Bot, ref: str, extra: dict | None = None):
-    if ref.startswith("DPW"):
-        # Web QR credits share the webhook and browser polling path. Commit the
-        # wallet and credited marker together even if one request loses its response.
-        async with web_credit_lock:
-            d = await db.get_deposit(ref)
-            if not d or d["credited"]:
-                return
-            bon = await bonus.take(db, d["tg_id"], bonus.deposit_inr(d))
-            try:
-                result = await db._req("POST", "/rpc/web_credit_deposit", body={
-                    "p_ref": ref, "p_utr": (extra or {}).get("utr"), "p_bonus": bon, "p_uid": d["tg_id"]})
-            except Exception:
-                if bon > 0 and not (await db.get_deposit(ref))["credited"]:
-                    await bonus.give_back(db, d["tg_id"])
-                raise
-            if not result:
-                return
-            d, nb = result["deposit"], Decimal(str(result["balance"]))
-    else:
-        rows = await db.claim_deposit(ref, extra)
-        if not rows:
-            return  # already credited (IPN retried) — idempotent
-        d = rows[0]
-        bon = await bonus.take(db, d["tg_id"], bonus.deposit_inr(d))  # v31: bonus only for users who were sent the offer, once
-        try:
-            nb = await db.adjust_balance(d["tg_id"], Decimal(str(d["amount"])) + bon)
-        except Exception:
-            if bon > 0:
-                await bonus.give_back(db, d["tg_id"])
-            await db.update_deposit(ref, {"credited": False, "status": "waiting" if extra else "confirming", "utr": None})  # let the IPN retry
-            raise
+    async with web_credit_lock:
+        d = await db.get_deposit(ref)
+        if not d or d["credited"]:
+            return
+        candidate = bonus.bonus_usd(bonus.deposit_inr(d))
+        result = await db._req("POST", "/rpc/store_credit_deposit", body={
+            "p_ref": ref, "p_utr": (extra or {}).get("utr"), "p_bonus": candidate, "p_uid": d["tg_id"]})
+        if not result:
+            return
+        d, nb = result["deposit"], Decimal(str(result["balance"]))
+        bon = Decimal(str(result["bonus"]))
+        if bon:
+            bonus.ELIG.discard(d["tg_id"])
     await deposit_receipt(bot, d, ref, nb, bon)
 
 
@@ -1733,7 +1715,7 @@ async def cc_settle(bot: Bot, ref: str):
         final = need if paid <= need * Decimal("1.01") else paid.quantize(Decimal("0.01"), rounding=ROUND_DOWN)  # overpaid >1% -> credit what was really paid
         if final != need:
             await db.update_deposit(ref, {"amount": str(final)})
-        await credit_deposit(bot, ref, {"utr": ",".join(sorted(rec_ids))[:250]})  # utr's unique index + claim_deposit = idempotent
+        await credit_deposit(bot, ref, {"utr": ",".join(sorted(rec_ids))[:250]})
     elif paid > 0:
         if d["status"] != "partially_paid":
             await db.update_deposit(ref, {"status": "partially_paid"})
@@ -1988,7 +1970,7 @@ async def bp_redeem(bot: Bot, uid: int, raw: str, expect: Decimal | None = None)
             await credit_deposit(bot, ref, {"utr": t["id"]})  # utr's unique index = one Binance payment can only ever credit once
         except Exception as e:
             with suppress(Exception):
-                await db.update_deposit(ref, {"status": "failed"})
+                await db._req("PATCH", "/deposits", params={"payment_ref": f"eq.{ref}", "credited": "eq.false"}, body={"status": "failed"})
             if "23505" in str(e):
                 return "stop", f"{E('warning')} <b>This Order ID was already used.</b>"
             log.exception("binance credit failed")
@@ -2181,11 +2163,12 @@ async def cb_dep_cancel(cb: CallbackQuery):
         try:
             if await rzp_verify(cb.bot, d["payment_ref"], d):
                 return await cb.answer("Payment received. Balance added.", show_alert=True)
-        except Exception:
-            pass
-        if d.get("invoice_id"):
-            with suppress(Exception):
+            if d.get("invoice_id"):
                 await rzp.close_qr(d["invoice_id"])
+                if await rzp_verify(cb.bot, d["payment_ref"]):
+                    return await cb.answer("Payment received. Balance added.", show_alert=True)
+        except Exception:
+            return await cb.answer("Could not confirm cancellation. Check payment status before retrying.", show_alert=True)
     await db.cancel_deposit(d["payment_ref"])
     await cb.answer("Cancelled")
     await show(cb, S.render("payment_cancelled", C.BOT_NAME), kb([sb("payment_cancelled", "add", "dep", "primary")], nav()))
@@ -2296,6 +2279,45 @@ async def rzp_verify(bot: Bot, ref: str, d: dict | None = None) -> bool:
             await credit_deposit(bot, ref, {"utr": pay["id"]})
             return True
     return False
+
+
+async def reconcile_store(bot):
+    """Recover lost workers without guessing whether an interrupted purchase succeeded."""
+    cursor = ""
+    while True:
+        try:
+            cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+            rows = await db._req("PATCH", "/orders", params={
+                "or": "(order_id.like.CH*,order_id.like.AP*)", "status": "eq.pending",
+                "created_at": "lt." + cutoff.isoformat(), "select": "order_id"},
+                body={"status": "review", "error": "Checkout interrupted"},
+                prefer="return=representation")
+            if rows:
+                await notify_admins(bot, f"{len(rows)} interrupted orders moved to Review. Verify supplier first.")
+        except Exception:
+            log.exception("Order recovery failed")
+        if rzp:
+            try:
+                since = datetime.now(timezone.utc) - timedelta(hours=24)
+                rows = await db._req("GET", "/deposits", params={
+                    "method": "eq.razorpay", "credited": "eq.false", "invoice_id": "not.is.null",
+                    "status": "in.(waiting,expired,cancelled)", "created_at": "gte." + since.isoformat(),
+                    **({"payment_ref": "gt." + cursor} if cursor else {}),
+                    "order": "payment_ref", "limit": 30,
+                    "select": "payment_ref,invoice_id,inr_amount,method,credited"})
+                for d in rows:
+                    cursor = d["payment_ref"]
+                    try:
+                        await rzp_verify(bot, cursor, d)
+                    except Exception:
+                        log.warning("Payment recheck failed for %s", cursor)
+                    await asyncio.sleep(0.25)
+                if len(rows) < 30:
+                    cursor = ""
+                await db.expire_upi()
+            except Exception:
+                log.exception("QR recovery failed")
+        await asyncio.sleep(120)
 
 
 async def rzp_watch(bot: Bot, ref: str, chat_id: int, msg_id: int, until: float):
@@ -2772,17 +2794,23 @@ async def msg_adm_find(m: Message, state: FSMContext):
 
 # ── review queue
 @router.callback_query(F.data == "adm_rev")
+@router.callback_query(F.data.startswith("adm_rev:"))
 async def cb_adm_rev(cb: CallbackQuery):
     if not await _guard(cb):
         return
     await cb.answer()
-    rows_ = await db.orders_by_status("review", 12)
-    if not rows_:
-        return await show(cb, "<b>Review queue</b>\nNothing needs review.", kb([btn("Refresh", "adm_rev", "primary")], nav("adm")))
-    rows = [[btn(f"{short(r['product_name'], 16)} × {r['quantity']} · ${money(r['held'] or 0)} · {r['tg_id']}", f"au:{r['tg_id']}", icon="warning")] for r in rows_[:PAGE]]
-    rows.append([btn("Refresh", "adm_rev", "primary")])
-    rows.append(nav("adm"))
-    await show(cb, f"<b>Review queue</b>\n{len(rows_)} orders · tap to open the user", kb(*rows))
+    page = int(cb.data.partition(":")[2] or 0)
+    rows_ = await db.orders_by_status("review", PAGE+1, page*PAGE)
+    rows = [[btn(f"{r['order_id']} · {short(r['product_name'], 14)} · ${money(r['held'] or 0)}",
+                 f"au:{r['tg_id']}", icon="warning")] for r in rows_[:PAGE]]
+    links = []
+    if page:
+        links.append(btn("Previous", f"adm_rev:{page-1}"))
+    links.append(btn("Refresh", f"adm_rev:{page}"))
+    if len(rows_) > PAGE:
+        links.append(btn("Next", f"adm_rev:{page+1}"))
+    title = "Tap an order to open its user." if rows else "No more orders on this page."
+    await show(cb, f"<b>Review queue · Page {page+1}</b>\n{title}", kb(*rows, links, nav("adm")))
 
 
 # ── broadcast (segment picker + preview)
@@ -5598,6 +5626,15 @@ async def first_start_setup(bot: Bot):
             log.exception("auto brand apply failed")
 
 
+async def check_store_schema():
+    try:
+        if await db._req("POST", "/rpc/store_ready_v60", body={}) is True:
+            return
+    except Exception as exc:
+        raise RuntimeError("Cannot verify V60 migration. Check Supabase connectivity and upgrade_v60.sql.") from exc
+    raise RuntimeError("Missing wallet functions. Apply schema.sql before starting the bot.")
+
+
 def main():
     bot = Bot(C.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = build_dp()
@@ -5607,11 +5644,13 @@ def main():
         log.info("No WEBHOOK_BASE_URL / RENDER_EXTERNAL_URL → polling mode")
 
         async def run():
-            await bot.delete_webhook(drop_pending_updates=True)
+            await check_store_schema()
+            await bot.delete_webhook(drop_pending_updates=False)
             await load_markups()
             await first_start_setup(bot)
             await feed.start(bot, db, get_products, is_admin, notify_admins)
             await offer.start(bot, db, is_admin, notify_admins)
+            spawn(reconcile_store(bot))
             spawn(alert_watch(bot))
             spawn(join_watch(bot))
             if ccpay:
@@ -5635,6 +5674,7 @@ def main():
     path = f"/webhook/{secret[:16]}"
 
     async def on_startup(bot: Bot):
+        await check_store_schema()
         await bot.set_webhook(
             C.BASE_URL + path,
             secret_token=secret,
@@ -5648,6 +5688,7 @@ def main():
         await offer.start(bot, db, is_admin, notify_admins)
         if C.API_ENABLED:
             await RA.start()
+        spawn(reconcile_store(bot))
         spawn(alert_watch(bot))
         spawn(join_watch(bot))
         if bp_enabled():

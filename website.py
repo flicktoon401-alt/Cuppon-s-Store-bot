@@ -41,7 +41,7 @@ from bestsellers import Bestsellers
 import config as C
 import payment_qr
 import theme as T
-from cupponhub import APIError
+from cupponhub import delivery, APIError
 from db import DBError
 from fmt import RATE
 
@@ -78,6 +78,7 @@ ctx = SimpleNamespace(
 )
 _locks = WeakValueDictionary()
 _hits: dict[str, deque] = defaultdict(deque)
+_resets = {}
 _pending: dict[str, dict] = {}  # email -> signup waiting for its OTP code
 _tgl: dict[str, dict] = {}  # one-time Telegram login links: token -> {exp, mode, acc, state, u}
 _logo_cache: dict[str, tuple] = {}  # logo id -> (expires, bytes|None, content_type)
@@ -112,7 +113,7 @@ def _limit(key: str, n: int, per: int):
     if now >= _next_sweep:
         for k in [k for k, v in _hits.items() if not v or v[-1] < now - 600]:
             _hits.pop(k, None)
-        for pool in (_pending, _tgl):
+        for pool in (_pending, _tgl, _resets):
             for k in [k for k, v in pool.items() if v["exp"] < now]:
                 pool.pop(k, None)
         _next_sweep = now + 60
@@ -265,13 +266,17 @@ async def _make_acc(email: str, name: str, pass_hash: str) -> dict:
         if "23505" in str(e):
             raise WErr(409, "An account with this email already exists. Sign in instead.")
         raise
-    return {"id": aid, "tg_id": -aid}
+    return {"id": aid, "tg_id": -aid, "pass_hash": pass_hash}
 
 
-def _session(request, kind: str, ident: int, data: dict | None = None) -> web.Response:
+def _password_tag(acc):
+    return hmac.new(_secret(), acc["pass_hash"].encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _session(request, kind: str, ident: int, data: dict | None = None, acc=None) -> web.Response:
     resp = _json({"ok": True, **(data or {})})
     https = request.headers.get("X-Forwarded-Proto", request.scheme) == "https"
-    tok = _sign({"k": kind, "i": ident, "e": int(time.time()) + SESSION_DAYS * 86400})
+    tok = _sign({"pw": _password_tag(acc) if acc else None, "k": kind, "i": ident, "e": int(time.time()) + SESSION_DAYS * 86400})
     resp.set_cookie(
         "cs", tok, max_age=SESSION_DAYS * 86400, httponly=True, samesite="Lax", secure=https, path="/"
     )
@@ -288,7 +293,7 @@ async def _me(request, required: bool = True):
         else:
             rows = await ctx.db._req("GET", "/web_accounts", params={"id": f"eq.{int(s['i'])}", "limit": 1})
             acc = rows[0] if rows else None
-            uid = acc["tg_id"] if acc else None
+            uid = acc["tg_id"] if acc and s.get("pw") == _password_tag(acc) else None
         if uid is not None:
             u = await ctx.db.get_user(uid)
             if u and not u.get("is_banned"):
@@ -575,7 +580,7 @@ async def h_signup(request):
             raise WErr(503, "We could not send the verification email. Please try again later.")
         return _json({"ok": True, "verify": True})
     acc = await _make_acc(email, name, ph)
-    return _session(request, "a", acc["id"], {"me": True})
+    return _session(request, "a", acc["id"], {"me": True}, acc)
 
 
 async def h_verify(request):
@@ -595,7 +600,47 @@ async def h_verify(request):
         raise WErr(422, "That code is not correct.")
     _pending.pop(email, None)
     acc = await _make_acc(email, pend["name"], pend["ph"])
-    return _session(request, "a", acc["id"], {"me": True})
+    return _session(request, "a", acc["id"], {"me": True}, acc)
+
+
+async def h_reset(request):
+    if not smtp_ready():
+        raise WErr(503, "Email recovery is unavailable.")
+    _limit(f"reset:{_ip(request)}", 12, 600)
+    b = await _body(request)
+    email = _email(b.get("email"))
+    if "code" not in b:
+        _limit(f"reset-send:{email}", 3, 600)
+        acc = await _find_acc(email)
+        if acc:
+            code = f"{secrets.randbelow(10**6):06d}"
+            entry = {"id": acc["id"], "old": acc["pass_hash"], "exp": time.time()+600,
+                     "tries": 0, "digest": hmac.digest(_secret(), code.encode(), "sha256")}
+            _resets[email] = entry
+            try:
+                await asyncio.to_thread(_send_mail, email, f"{STORE_NAME}: password reset",
+                    f"Your password reset code is {code}. It expires in 10 minutes. Never share it.")
+            except Exception:
+                if _resets.get(email) is entry:
+                    _resets.pop(email)
+                raise WErr(503, "Could not send the email. Try again later.")
+        return _json({"ok": True})
+    pw = _pw(b.get("password"))
+    entry = _resets.get(email)
+    if not entry or entry["exp"] < time.time():
+        raise WErr(410, "Request a new password reset code.")
+    entry["tries"] += 1
+    digest = hmac.digest(_secret(), str(b["code"]).strip().encode(), "sha256")
+    if not hmac.compare_digest(entry["digest"], digest):
+        if entry["tries"] >= 5:
+            _resets.pop(email)
+        raise WErr(422, "Invalid code. Request a new code after five attempts.")
+    _resets.pop(email)
+    async with _hash_slots:
+        ph = await asyncio.to_thread(_hash_pw, pw)
+    if not await _rpc("reset_password", p_id=entry["id"], p_old=entry["old"], p_new=ph):
+        raise WErr(409, "Password has changed. Sign in again.")
+    return _json({"ok": True})
 
 
 async def h_login(request):
@@ -612,7 +657,7 @@ async def h_login(request):
     u = await ctx.db.get_user(acc["tg_id"])
     if u and u.get("is_banned"):
         raise WErr(403, "This account is blocked. Contact support.")
-    return _session(request, "a", acc["id"], {"me": True})
+    return _session(request, "a", acc["id"], {"me": True}, acc)
 
 
 async def h_tg_login(request):
@@ -957,10 +1002,7 @@ async def _buy_locked(me, key, qty, idem, quoted):
         return await _receipt(uid, row)
     try:
         result = await ctx.supplier.purchase(key, qty, idem)
-        order = result["order"]
-        items, cost = order["items"], Decimal(str(order["total_usdt"]))
-        if not isinstance(items, list) or not items or not cost.is_finite() or cost < 0:
-            raise ValueError("Incomplete delivery")
+        order, items, cost = delivery(result, qty)
         charged = min(ctx.markup(cost, key), held)
     except APIError as e:
         if e.status >= 500 or 0 < e.status < 400 or e.status == 408:
@@ -1167,17 +1209,18 @@ async def h_binance(request):
     async with ctx.bp_lock:
         if await ctx.db.get_deposit_by_utr(tx["id"]):
             raise WErr(409, used)
-        bon = await bonus.take(ctx.db, uid, amount * RATE["inr"])
+        bon = bonus.bonus_usd(amount * RATE["inr"])
         try:
             result = await _rpc(
                 "credit_binance", p_uid=uid, p_ref=ref, p_utr=tx["id"], p_usd=amount, p_bonus=bon
             )
         except Exception as exc:
-            if bon and not await ctx.db.get_deposit(ref):
-                await bonus.give_back(ctx.db, uid)
             if isinstance(exc, DBError) and "23505" in str(exc):
                 raise WErr(409, used) from exc
             raise
+    bon = Decimal(str(result.get("bonus", 0)))
+    if bon:
+        bonus.ELIG.discard(uid)
     if ctx.deposit_receipt:
         ctx.spawn(ctx.deposit_receipt(ctx.bot, result["deposit"], ref, Decimal(str(result["balance"])), bon))
     return _json({"ok": True, "status": "paid", "me": _me_json(await _me(request)), "ref": ref})
@@ -1321,6 +1364,7 @@ def setup(app: web.Application, **deps):
         ("/tg/poll", h_tg_poll),
         ("/signup", h_signup),
         ("/verify", h_verify),
+        ("/reset", h_reset),
         ("/login", h_login),
         ("/tg-login", h_tg_login),
         ("/link-telegram", h_link_tg),

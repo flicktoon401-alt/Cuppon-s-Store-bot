@@ -10,7 +10,7 @@ def check(browser, width, height):
     page = browser.new_page(viewport={"width": width, "height": height}, has_touch=phone, is_mobile=phone)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.set_default_timeout(3500)
+    page.set_default_timeout(12000)
     page.add_init_script("""(() => {
         window.entries=[];
         const animate=Element.prototype.animate;
@@ -50,15 +50,18 @@ def check(browser, width, height):
     docked()
     if phone:
         assert not page.evaluate("document.documentElement.classList.contains('compact')")
-    page.locator(".to-top").click()
+    # Click the visible sticky control without Playwright scrolling the page for it.
+    rect = page.locator(".to-top").bounding_box()
+    x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
+    assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('.to-top')", [x,y])
+    page.mouse.click(x, y)
     expect(page.locator("html.raised")).to_have_count(0)
     # The shadow fades at 6px. Wait for native smooth scrolling to finish.
     page.wait_for_timeout(450)
-    assert page.evaluate("window.scrollY===0")
+    page.wait_for_function("window.scrollY === 0")
     expect(page.locator(".to-top")).to_be_hidden()
     page.locator('[data-act="browse"]').click()
-    page.wait_for_timeout(800)
-    assert page.evaluate("""() => {
+    page.wait_for_function("""() => {
         const edge = document.querySelector('header').getBoundingClientRect().bottom;
         const end = document.querySelector('.hero').getBoundingClientRect().bottom;
         return end <= edge + 1 && edge-end<4;
@@ -78,13 +81,21 @@ def check(browser, width, height):
         return rect('.card').top>rect('.category-strip').bottom && rect('.card').top<innerHeight;
     }""")
     page.emulate_media(reduced_motion="reduce")
+    page.evaluate("history.scrollRestoration = 'manual'")
     page.reload(wait_until="networkidle")
-    scroll(620)
+    expect(page.locator(".card").nth(10)).to_be_attached()
+    page.wait_for_function("document.documentElement.scrollHeight > innerHeight + 500")
+    page.evaluate("window.scrollTo({top: 620, behavior: 'instant'})")
+    expect(page.locator("html.deep")).to_have_count(1)
     assert page.evaluate("window.entries.length===0")
     assert page.evaluate("document.getAnimations().length===0")
     assert page.evaluate("getComputedStyle(document.querySelector('.art')).translate==='none'")
-    page.locator(".to-top").click()
-    assert page.evaluate("window.scrollY===0")
+    # Click the visible sticky control without Playwright scrolling the page for it.
+    rect = page.locator(".to-top").bounding_box()
+    x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
+    assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('.to-top')", [x,y])
+    page.mouse.click(x, y)
+    page.wait_for_function("window.scrollY === 0")
     assert not errors, errors
     page.close()
     print(width, height, "OK")

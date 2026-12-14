@@ -410,13 +410,13 @@ async def r_dashboard(x):
             f'<div class="stat"><div class="ic">{ic("coins")}</div><div class="t"><b>Total deposits</b><span>{e(inr_only(st["deposits"]))}</span><small class="mu"> {e(usdt(st["deposits"]))}</small></div></div>'
             f'<div class="stat"><div class="ic">{ic("users")}</div><div class="t"><b>Referral payouts</b><span>{e(inr_only(st["referrals"]))}</span><small class="mu"> {e(usdt(st["referrals"]))}</small></div></div>'
             f'{review_row}</div>')
-    chart = (f'<div class="panel"><div class="ph-in"><div><h2>Sales trend</h2><p>Last 14 days, in rupees</p></div>'
+    chart = (f'<div class="panel"><div class="ph-in"><div><h2>Sales trend</h2><p>Last 14 days (UTC), in rupees</p></div>'
              f'<div class="legend"><span><i style="background:var(--ac)"></i>Revenue</span><span><i style="background:var(--gr)"></i>Profit</span></div></div>{trend_chart(series)}</div>')
     mx = max([float(t["revenue"]) for t in top] + [1.0])
     trows = [[person(t["name"], seed=t["name"]), f'{t["qty"]:,}' if isinstance(t["qty"], int) else t["qty"], rs(t["revenue"]),
               f'<div class="bar"><i style="width:{max(4, 100*float(t["revenue"])/mx):.0f}%"></i></div>'] for t in top]
-    tp = table(["Product", "Units sold", "Revenue", "Share of top sellers"], trows, "No sales yet")
-    return (head("Dashboard", "How the store is doing right now.") + f'<div class="grid">{kp}</div><div class="split">{chart}{side}</div><h2>Top products</h2>{tp}')
+    tp = table(["Product", "Units sold", "Revenue", "Relative to highest revenue"], trows, "No sales yet")
+    return (head("Dashboard", "How the store is doing right now.") + f'<div class="grid">{kp}</div><div class="split">{chart}{side}</div><h2>Top products · all time</h2>{tp}')
 
 
 async def r_users(x, q="", pg=0, banned=""):

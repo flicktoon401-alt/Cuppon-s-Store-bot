@@ -88,9 +88,29 @@ function signIn(next, email = '') {
       <label>Password<input type="password" name="password" autocomplete="${exists ? 'current' : 'new'}-password" required minlength="8" maxlength="72"></label>
       <p class="note">${exists ? 'Use your store password.' : 'Choose 8 to 72 characters.'}</p>`,
         exists ? 'Sign in' : otp ? 'Send verification code' : 'Create account',
-      )}`,
+      )}
+      ${exists && otp ? '<button class="text" data-act="resetPassword">Forgot password?</button>' : ''}`,
     );
     actions.editEmail = () => signIn(next, email);
+    actions.resetPassword = () => {
+      panel('Reset password', `<p>Send a reset code to ${esc(email)}?</p>
+        ${form('', 'Send code')}<button class="text" data-act="editEmail">Back</button>`);
+      submit(async (_, v) => {
+        await api('/reset', { email });
+        if (current() !== v) return;
+        panel('Choose a new password', `<p>Enter the code sent to ${esc(email)} within 10 minutes.</p>
+          ${form(`<label>Reset code<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" required></label>
+          <label>New password<input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>`, 'Save password')}
+          <button class="text" data-act="editEmail">Back to sign in</button>`);
+        submit(async (fields, version) => {
+          await api('/reset', { email, ...fields });
+          if (current() === version) {
+            signIn(next, email);
+            toast('Password updated. Sign in again.');
+          }
+        });
+      });
+    };
     submit(async (fields, v) => {
       const result = await api(exists ? '/login' : '/signup', { email, ...fields });
       if (!result.verify) return signedIn(next, v);

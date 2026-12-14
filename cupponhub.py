@@ -20,6 +20,19 @@ class APIUncertain(Exception):
     """Purchase request may or may not have been processed (timeout etc.)."""
 
 
+def delivery(result, qty):
+    order = result["order"]
+    items, cost = order["items"], Decimal(str(order["total_usdt"]))
+    if (not isinstance(items, list) or len(items) != qty or not cost.is_finite() or cost < 0
+            or any(not isinstance(item, (str, dict)) or not item or not str(item).strip() for item in items)):
+        raise APIUncertain("Incomplete supplier delivery")
+    return order, items, cost
+
+
+def uncertain(status):
+    return status >= 500 or 0 < status < 400 or status == 408
+
+
 class CupponAPI:
     def __init__(self, api_key: str, base: str):
         self.base = base
@@ -77,6 +90,7 @@ class CupponAPI:
 
     async def purchase(self, product: str, quantity: int, idem_key: str) -> dict:
         """Retries with the SAME idempotency key, so a retry can never double-debit."""
+        ambiguous = False
         last_exc: Exception | None = None
         for attempt in range(1, 4):
             try:
@@ -85,15 +99,19 @@ class CupponAPI:
                 )
                 return d
             except APIError as e:
-                if e.status in (429, 503) or e.status >= 500:
+                ambiguous |= uncertain(e.status)
+                if e.status == 429 or e.status >= 500:
                     last_exc = e
                     await asyncio.sleep(2 * attempt)
                     continue
+                if ambiguous:
+                    raise APIUncertain("Supplier outcome unknown") from e
                 raise
             except httpx.HTTPError as e:  # read timeout / dropped connection after sending
+                ambiguous = True
                 log.warning("purchase attempt %s uncertain: %r", attempt, e)
                 last_exc = e
                 await asyncio.sleep(2 * attempt)
-        if isinstance(last_exc, APIError):
+        if not ambiguous and isinstance(last_exc, APIError):
             raise last_exc
         raise APIUncertain(repr(last_exc))

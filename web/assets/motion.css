@@ -45,6 +45,7 @@ header {
   }
 }
 .to-top {
+  z-index: 2;
   width: 38px;
   height: 38px;
   position: absolute;

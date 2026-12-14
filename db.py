@@ -100,14 +100,14 @@ class DB:
 
     async def find_user(self, q: str):
         q = q.strip().lstrip("@")
-        if q.isdigit():
+        if q.removeprefix("-").isdigit():
             return await self.get_user(int(q))
         rows = await self._req("GET", "/users", params={"username": f"ilike.{q}", "limit": 1})
         return rows[0] if rows else None
 
-    async def orders_by_status(self, status, limit=15):
+    async def orders_by_status(self, status, limit=15, offset=0):
         return await self._req("GET", "/orders", params={
-            "status": f"eq.{status}", "order": "created_at.desc", "limit": limit,
+            "status": f"eq.{status}", "order": "created_at.desc,id.desc", "limit": limit, "offset": offset,
             "select": "order_id,tg_id,product_name,quantity,held,created_at,error"})
 
     async def _fetch_all(self, path, params, order):
@@ -225,7 +225,7 @@ class DB:
 
     async def all_user_ids(self, alerts_only: bool = False, segment: str = "all"):
         """Every non-banned user, optionally one broadcast segment. alerts_only=True also skips users who pressed
-        'Stop Alerts' (needs the v27 column; if the migration has not been run yet it silently falls back)."""
+        'Stop Alerts'."""
         if segment and segment != "all":
             ids = await self.segment_user_ids(segment)
             if alerts_only:
@@ -237,14 +237,7 @@ class DB:
             params = {"select": "tg_id", "is_banned": "eq.false", "tg_id": "gt.0", "limit": 1000, "offset": offset, "order": "tg_id"}
             if alerts_only:
                 params["alerts_off"] = "eq.false"
-            try:
-                rows = await self._req("GET", "/users", params=params)
-            except DBError:
-                if not alerts_only:
-                    raise
-                alerts_only = False
-                params.pop("alerts_off", None)
-                rows = await self._req("GET", "/users", params=params)
+            rows = await self._req("GET", "/users", params=params)
             ids += [r["tg_id"] for r in rows]
             if len(rows) < 1000:
                 return ids
@@ -258,13 +251,7 @@ class DB:
             params = {"select": "tg_id,first_name", "is_banned": "eq.false", "tg_id": "gt.0", "limit": 1000, "offset": offset, "order": "tg_id"}
             if alerts_only:
                 params["alerts_off"] = "eq.false"
-            try:
-                rows = await self._req("GET", "/users", params=params)
-            except DBError:
-                if not alerts_only:
-                    raise
-                alerts_only = False
-                continue
+            rows = await self._req("GET", "/users", params=params)
             out += rows
             if len(rows) < 1000:
                 return out
@@ -302,6 +289,24 @@ class DB:
         return await self._req("POST", "/rpc/bot_stats", body={})
 
     # ---------- orders ----------
+    async def reserve(self, uid, oid, idem, product, qty, held):
+        return await self._req("POST", "/rpc/web_reserve_order", body={
+            "p_uid": uid, "p_id": oid, "p_idem": idem, "p_key": product["key"],
+            "p_name": product["name"], "p_qty": qty, "p_held": held})
+
+    async def settle(self, oid, status, **fields):
+        body = {"p_id": oid, "p_status": status, **{"p_"+k: v for k,v in fields.items()}}
+        # The SQL function locks the order. A lost response can safely be replayed.
+        for attempt in range(2):
+            try:
+                result = await self._req("POST", "/rpc/store_finish_order", body=body)
+                if result["order"]["status"] != status:
+                    raise DBError("Settlement needs review")
+                return result
+            except httpx.TransportError:
+                if attempt:
+                    raise
+
     async def create_order(self, row: dict):
         await self._req("POST", "/orders", body=row)
 
@@ -440,7 +445,7 @@ class DB:
         params = {"select": "tg_id,username,first_name,balance,total_spent,is_banned,created_at,last_seen,referred_by",
                   "order": order, "limit": limit, "offset": offset}
         q = (q or "").strip().lstrip("@")
-        if q.isdigit():
+        if q.removeprefix("-").isdigit():
             params["tg_id"] = f"eq.{q}"
         elif q:
             safe = q.replace("*", "").replace(",", " ").replace("(", "").replace(")", "")
@@ -455,7 +460,7 @@ class DB:
         if status:
             params["status"] = f"eq.{status}"
         q = (q or "").strip()
-        if q.isdigit():
+        if q.removeprefix("-").isdigit():
             params["tg_id"] = f"eq.{q}"
         elif q:
             params["order_id"] = f"eq.{q}"
@@ -471,13 +476,15 @@ class DB:
     async def series(self, days: int = 14):
         """Per-day revenue/profit/orders/new users for the dashboard chart (computed in Python)."""
         from datetime import timedelta
-        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        orders = await self._req("GET", "/orders", params={"select": "created_at,charged,cost_usdt", "status": "eq.completed",
-                                                           "created_at": f"gte.{since}", "limit": 5000})
-        users = await self._req("GET", "/users", params={"select": "created_at", "created_at": f"gte.{since}", "limit": 5000})
+        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = today - timedelta(days=days-1)
+        since = "gte." + start.isoformat()
+        orders = await self._fetch_all("/orders", {"select": "created_at,charged,cost_usdt",
+            "status": "eq.completed", "created_at": since}, "created_at,id")
+        users = await self._fetch_all("/users", {"select": "created_at", "created_at": since}, "created_at,tg_id")
         out = {}
-        for i in range(days + 1):
-            day = (datetime.now(timezone.utc) - timedelta(days=days - i)).strftime("%Y-%m-%d")
+        for i in range(days):
+            day = (start + timedelta(days=i)).strftime("%Y-%m-%d")
             out[day] = {"day": day, "revenue": Decimal(0), "profit": Decimal(0), "orders": 0, "users": 0}
         for o in orders:
             k = str(o["created_at"])[:10]
@@ -493,8 +500,8 @@ class DB:
         return list(out.values())
 
     async def top_products(self, limit=8):
-        rows = await self._req("GET", "/orders", params={"select": "product_name,quantity,charged", "status": "eq.completed",
-                                                         "order": "created_at.desc", "limit": 2000})
+        rows = await self._fetch_all("/orders", {"select": "product_name,quantity,charged",
+            "status": "eq.completed"}, "id")
         agg = {}
         for r in rows:
             a = agg.setdefault(r["product_name"] or "?", {"name": r["product_name"] or "?", "qty": 0, "revenue": Decimal(0)})

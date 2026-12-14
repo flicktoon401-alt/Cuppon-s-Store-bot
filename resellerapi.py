@@ -40,7 +40,7 @@ from aiohttp import web
 
 import config as C
 import theme as T
-from cupponhub import APIError, APIUncertain
+from cupponhub import delivery, uncertain, APIError, APIUncertain
 from db import DBError
 from fmt import usdt
 from theme import btn, kb, nav
@@ -265,8 +265,8 @@ async def op_purchase(uid: int, body: dict, idem_header: str | None) -> tuple[in
         old = await ctx.db._req("GET", "/orders", params={"idem_key": f"eq.{idem}"})
         if old:
             row = old[0]
-            if row["tg_id"] != uid:
-                raise ApiError(409, "client_ref_in_use", "This client_ref belongs to another order.")
+            if row["tg_id"] != uid or row["product_key"] != key or row["quantity"] != qty:
+                raise ApiError(409, "client_ref_in_use", "This client_ref belongs to a different order.")
             code = 200 if row["status"] in ("completed", "failed") else 202
             return code, {"ok": True, "idempotent_replay": True, "order": order_json(row)}
 
@@ -294,34 +294,40 @@ async def _purchase_locked(uid: int, key: str, qty: int, idem: str | None) -> tu
         raise ApiError(409, "insufficient_stock", f"Only {p['stock']} in stock.", stock=p["stock"])
 
     held = total_for(p, qty)
-    try:
-        await ctx.db.adjust_balance(uid, -held)
-    except DBError as e:
-        if "insufficient_balance" in str(e):
-            bal = (await ctx.db.get_user(uid) or {}).get("balance") or 0
-            raise ApiError(402, "insufficient_balance", "Not enough wallet balance. Add funds in the bot.", required_usd=dstr(held), balance_usd=dstr(bal))
-        log.exception("api hold failed")
-        raise ApiError(500, "internal_error", "Could not reserve the amount. Nothing was charged.")
-
-    order_id = f"AP{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:8].upper()}"
+    order_id = f"AP{datetime.now(timezone.utc):%y%m%d}{uuid.uuid4().hex[:12].upper()}"
     idem_key = idem or f"api-{order_id}"
     try:
-        await ctx.db.create_order({"order_id": order_id, "tg_id": uid, "product_key": key, "product_name": p["name"], "quantity": qty,
-                                   "held": held, "idem_key": idem_key, "status": "pending"})
+        reservation = await ctx.db.reserve(uid, order_id, idem_key, p, qty, held)
     except Exception as e:
-        await ctx.db.adjust_balance(uid, held)  # give the hold back
-        if "23505" in str(e) and idem:           # two identical requests raced: the other one wins
-            raise ApiError(409, "duplicate_request", "A request with this client_ref is already being processed. Poll GET /orders to see it.", {"Retry-After": "2"})
-        log.exception("api create_order failed")
-        raise ApiError(500, "internal_error", "Could not create the order. Nothing was charged.")
+        if "insufficient_balance" in str(e):
+            bal = (await ctx.db.get_user(uid) or {}).get("balance") or 0
+            raise ApiError(402, "insufficient_balance", "Not enough wallet balance.", required_usd=dstr(held), balance_usd=dstr(bal))
+        if "ref_conflict" in str(e):
+            raise ApiError(409, "client_ref_in_use", "Reference already used for a different order.")
+        raise ApiError(503, "reservation_unknown", "Check orders before retrying with the same client_ref.")
+    if not reservation["created"]:
+        row = reservation["order"]
+        return (200 if row["status"] in ("completed", "failed") else 202), {
+            "ok": True, "idempotent_replay": True, "order": order_json(row)}
+
+    async def review(reason):
+        with suppress(Exception):
+            await ctx.db.settle(order_id, "review", error=reason)
+        await _admin(f"Reseller order {order_id} requires review. Check supplier ref {esc(idem_key)}.")
+        return 202, {"ok": True, "order": order_json(reservation["order"])}
 
     try:
-        res = await ctx.supplier.purchase(key, qty, idem_key)
+        o, items, cost = delivery(await ctx.supplier.purchase(key, qty, idem_key), qty)
+        charged = min(price_from_cost(cost, key), held)
     except APIError as e:
-        await ctx.db.adjust_balance(uid, held)
-        await ctx.db.update_order(order_id, {"status": "failed", "error": f"{e.status}:{e.code}"})
-        if e.status in (401, 402, 0) or e.status >= 500:
-            await _admin(f"<b>Reseller API: supplier problem</b>\nHTTP {e.status} <code>{esc(e.code)}</code>\nOrder {order_id} (user {uid}) was refunded.")
+        if uncertain(e.status):
+            return await review("Supplier outcome uncertain")
+        try:
+            await ctx.db.settle(order_id, "failed", error=f"{e.status}:{e.code}")
+        except Exception:
+            return await review("Unconfirmed refund")
+        if e.status in (401, 402, 0):
+            await _admin(f"Supplier HTTP {e.status}. Order {order_id} refunded.")
         if e.status == 404:
             raise ApiError(404, "product_not_found", "This product is no longer available.")
         if e.status == 409:
@@ -329,38 +335,19 @@ async def _purchase_locked(uid: int, key: str, qty: int, idem: str | None) -> tu
         if e.status == 422:
             raise ApiError(422, "invalid_quantity", "The supplier rejected this quantity. Nothing was charged.")
         raise ApiError(503, "supplier_unavailable", "The supplier is busy right now. Nothing was charged. Try again shortly.", {"Retry-After": "10"})
-    except Exception as e:  # APIUncertain / unexpected: never refund blindly
-        log.exception("api purchase uncertain")
-        await ctx.db.update_order(order_id, {"status": "review", "error": repr(e)[:300]})
-        await _admin(f"<b>Reseller API: order needs manual review</b>\n<code>{order_id}</code>\nUser <code>{uid}</code> · held ${dstr(held)}\nIdempotency key <code>{esc(idem_key)}</code>\n"
-                     "Check the supplier panel, then fix the balance manually.")
-        row = {"order_id": order_id, "product_key": key, "product_name": p["name"], "quantity": qty, "status": "review", "held": held}
-        return 202, {"ok": True, "order": order_json(row)}
-
-    o = res["order"]
-    items = o.get("items", [])
-    cost = Decimal(str(o["total_usdt"]))
-    charged = min(price_from_cost(cost, key), held)
-    refund = held - charged
-    now_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        await ctx.db.update_order(order_id, {"status": "completed", "items": items, "cost_usdt": cost, "charged": charged,
-                                             "api_order_id": o.get("order_id"), "completed_at": now_iso})
     except Exception:
-        log.exception("api update_order failed after success")
-        await _admin(f"Reseller API: DB update failed after supplier success. Order {order_id}, supplier order {o.get('order_id')}")
-    new_bal = None
+        return await review("Incomplete delivery or uncertain purchase")
     try:
-        new_bal = await ctx.db.adjust_balance(uid, refund, charged)
+        settled = await ctx.db.settle(order_id, "completed", items=items, cost=cost,
+                                     charge=charged, supplier=o.get("order_id"))
     except Exception:
-        log.exception("api settle failed")
-        await _admin(f"Reseller API: settlement failed for {order_id} (user {uid}, refund ${dstr(refund)}, charge ${dstr(charged)}).")
+        return await review("Unconfirmed settlement")
+    new_bal = settled.get("balance")
     if ctx.feed_purchase:
         with suppress(Exception):
             u = await ctx.db.get_user(uid) or {}
             asyncio.create_task(ctx.feed_purchase(u.get("first_name") or u.get("username") or "User", p, qty, charged))
-    row = {"order_id": order_id, "product_key": key, "product_name": p["name"], "quantity": qty, "status": "completed", "charged": charged,
-           "items": items, "created_at": now_iso, "completed_at": now_iso}
+    row = settled["order"]
     out = {"ok": True, "order": order_json(row)}
     if new_bal is not None:
         out["balance_usd"] = dstr(new_bal)

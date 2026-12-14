@@ -1,4 +1,9 @@
-# Cuppon's Store v59
+# Cuppon's Store v60
+
+**v59 se upgrade:** Pehle Supabase par `upgrade_v60.sql` run karein. Migration ke bina naya bot start nahi hoga. [V60 deployment steps](V60.md) dekhein. Fresh install ke liye updated `schema.sql` kaafi hai.
+
+## Previous release notes · v59
+
 
 ## v58 se upgrade
 

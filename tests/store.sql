@@ -67,6 +67,7 @@ begin
   insert into users(tg_id,balance) values(tg, 3);
   assert (web_credit_binance(uid)->>'ready')::boolean;
   assert not exists(select from deposits where tg_id=uid);
+  perform store_offer_bonus(uid);
   r := web_credit_binance(uid, 'DPB1','tx-once',5.75,0.25);
   assert (r->>'balance')::numeric=6;
   assert (select credited from deposits where payment_ref='DPB1' and method='binancepay');
@@ -93,5 +94,48 @@ begin
   end;
   assert (select balance from users where tg_id=tg)=9;
   assert not has_function_privilege('anon','web_credit_binance(bigint,text,text,numeric,numeric)','EXECUTE');
+end $$;
+rollback;
+
+-- V60 Telegram / API replay, transaction rollback, bonus and account reset.
+begin;
+do $$
+declare uid bigint := 607070; r jsonb; aid bigint;
+begin
+  insert into users(tg_id,balance) values(uid,10);
+  perform web_reserve_order(uid,'CH60','bot-60','p','Plan',2,6);
+  r := web_reserve_order(uid,'CH61','bot-60','p','Plan',2,6);
+  assert not (r->>'created')::boolean;
+  begin
+    perform store_finish_order('CH60','completed',null,'["one"]',3,4);
+    raise exception 'short delivery accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'invalid_settlement' then raise; end if;
+  end;
+  perform store_finish_order('CH60','completed',null,'["one","two"]',3,4);
+  perform store_finish_order('CH60','completed',null,'["one","two"]',3,4);
+  perform web_reserve_order(uid,'AP60','api-60','p','Plan',1,3);
+  perform store_finish_order('AP60','failed');
+  perform store_finish_order('AP60','failed');
+  assert (select balance=6 and total_spent=4 from users where tg_id=uid);
+  insert into deposits(payment_ref,tg_id,method,status,amount) values
+    ('D60',uid,'razorpay','waiting',5),('D61',uid,'crypto','waiting',3);
+  perform store_offer_bonus(uid);
+  perform store_offer_bonus(uid);
+  r := store_credit_deposit('D60','payment60',1,uid);
+  assert (r->>'bonus')::numeric=1;
+  assert store_credit_deposit('D60','payment60',1,uid) is null;
+  begin
+    perform store_credit_deposit('D61','payment60',1,uid);
+    raise exception 'duplicate payment';
+  exception when unique_violation then null;
+  end;
+  assert (select not credited from deposits where payment_ref='D61');
+  r := store_credit_deposit('D61','payment61',1,uid);
+  assert (r->>'bonus')::numeric=0;
+  assert (select balance=15 from users where tg_id=uid);
+  aid := web_create_account('reset@example.invalid','Reset','old');
+  assert web_reset_password(aid,'old','new');
+  assert not web_reset_password(aid,'old','second');
 end $$;
 rollback;

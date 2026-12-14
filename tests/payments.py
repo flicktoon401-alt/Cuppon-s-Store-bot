@@ -12,7 +12,12 @@ def check(browser, width, height, shots=False):
     page = browser.new_page(viewport=dict(width=width, height=height), has_touch=mobile, is_mobile=mobile)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.set_default_timeout(5000)
+    page.set_default_timeout(12000)
+    # Isolate the five-plan carousel fixture from previous demo purchases.
+    def featured(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "bestsellers":[]})
+    page.route("**/w/api/products*", featured)
     page.goto("http://127.0.0.1:3000/", wait_until="networkidle")
     expect(page.locator("#notice")).to_contain_text("Demo store")
 

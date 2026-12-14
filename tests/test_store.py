@@ -39,6 +39,20 @@ class StoreTests(AioHTTPTestCase):
             "signup", {"name": name, "email": name + "@example.invalid", "password": "sample-only"}
         )
 
+    async def test_password_recovery(self):
+        await self.signup()
+        email = "test@example.invalid"
+        with patch.object(store,"smtp_ready",return_value=True), patch.object(store,"_send_mail"), \
+                patch.object(store.secrets,"randbelow",return_value=123456):
+            await self.post("reset", {"email":email})
+            data = {"email":email,"code":"123456","password":"new-password"}
+            await self.post("reset", dict(data, code="000000"),422)
+            await self.post("reset", data)
+            await self.post("reset", data,410)
+            await self.get("orders",401)
+            await self.post("login",dict(data,password="sample-only"),401)
+            await self.post("login",data)
+
     def line(self, **extra):
         return {"ref": "test-reference", "product": "0", "quantity": 1, "unit_usd": "4.990000", **extra}
 
