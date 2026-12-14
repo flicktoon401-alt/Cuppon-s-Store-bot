@@ -477,17 +477,16 @@ def tr(user, key: str) -> str:
 def home_view(user: dict, tg_user):
     text = S.render("home", C.BOT_NAME, name=esc(tg_user.first_name or "there"),
                     balance=both(user["balance"], up=False), spent=both(user["total_spent"]))
-    rows = [  # one primary action, the rest neutral: calm, professional look
-        [sb("home", "shop", "shop", "primary")],
+    shopping = [sb("home", "shop", "shop", "primary")]
+    site = WEB.site_url()
+    if WEB.enabled() and site.startswith("https://"):
+        shopping.append(sb("home", "website", style="success", url=site + "/"))
+    rows = [
+        shopping,
         [sb("home", "wallet", "wallet"), sb("home", "orders", "ord:0")],
         [sb("home", "refer", "ref"), ssupport("home", "support")],
     ]
     rows.append([sb("home", "language", "lang")] + ([sb("home", "api", "apiu")] if RA.enabled() else []))
-    site = WEB.site_url()
-    if WEB.enabled() and site.startswith("https://"):  # v48: a normal website link (opens in the browser), NOT a Mini App. Sign in there with "Continue with Telegram".
-        wb = sb("home", "website", None, "success")
-        if wb is not None:
-            rows.insert(1, [wb.model_copy(update={"callback_data": None, "url": site + "/", "web_app": None})])
     if is_admin(tg_user.id):
         rows.append([sb("home", "admin", "adm")])
     return text, kb(*rows)
