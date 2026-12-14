@@ -1,3 +1,5 @@
+import SpotlightCard from './SpotlightCard';
+import ShinyText from './ShinyText';
 import React, { useState, useEffect, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LazyMotion, domAnimation, m } from 'motion/react';
@@ -103,7 +105,7 @@ function Spotlight({ plans }) {
   return (
     <>
       <div className="shelf-head">
-        <h1 id="headline">Featured plans</h1>
+        <h1 id="headline">{reduce ? "Featured plans" : <ShinyText text="Featured plans" color="#faf7ff" shineColor="#b897ff" delay={4} />}</h1>
         <button data-act="browse" className="browse-link">
           Browse all <Icon name="arrow-down" />
         </button>
@@ -120,11 +122,11 @@ function Spotlight({ plans }) {
       </div>
       <div className="rail" data-count-plans={plans.length} ref={rail} onScroll={measure}>
         {plans.map((p, i) => {
-          const Frame = reduce ? 'button' : m.button;
+          const Frame = reduce ? "button" : SpotlightCard;
           const motion = reduce
             ? {}
             : {
-                initial: { y: 14, opacity: 0 },
+                as: m.button, initial: { y: 14, opacity: 0 },
                 animate: { y: 0, opacity: 1 },
                 transition: { duration: 0.48, delay: Math.min(i, 2) * 0.07, ease },
               };

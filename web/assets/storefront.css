@@ -964,3 +964,57 @@ dialog.qr-only,
     gap: 8px;
   }
 }
+
+/* Midnight storefront */
+:root {
+  --paper: #0c0c12;
+  --tile: #191922;
+  --line: #2c2c39;
+  --violet: #bc9aff;
+}
+body {
+  background: radial-gradient(ellipse 75% 460px at 18% 0%, #42227550, transparent),
+              radial-gradient(ellipse 55% 380px at 96% 120px, #29295f46, transparent);
+}
+header, .raised header, #mobile, .raised #mobile {
+  background: #0d0d16ed;
+  backdrop-filter: blur(22px);
+  border-color: #ffffff14;
+}
+.bar .search, .sort, .views {
+  background: #ffffff08;
+  border-color: #ffffff1c;
+  border-radius: 14px;
+}
+.primary {
+  background: linear-gradient(115deg,#9154f6,#6835db);
+  box-shadow: inset 0 1px #ffffff36,0 4px 18px #5e2bbc30;
+}
+.sign {border-radius: 24px}
+.hero {margin-top: clamp(22px,3vw,44px)}
+#headline {font-size: clamp(22px,2.6vw,38px)}
+.shelf-head {margin-bottom: clamp(16px,1.7vw,26px)}
+.pass.spotlight-card {padding: 0; box-shadow: none}
+.pass .spotlight-card__light {z-index: 1; mix-blend-mode: screen}
+.pass .spotlight-card__edge {z-index: 2}
+.pass-go {backdrop-filter: blur(14px)}
+.browse-link {color: #cfb8ff}
+.stepper button {background: #ffffff09; border: 1px solid #ffffff20}
+.category-strip::before,.docked .category-strip::before {background: var(--paper)}
+.chip[aria-pressed=true] {color: #d1baff}
+.chip::after {background: linear-gradient(90deg,#8661ff,#dbaaff)}
+.card {
+  background: linear-gradient(145deg,#1e1e29,#15151e 78%);
+  border: 1px solid #ffffff14;
+  border-radius: 20px;
+  box-shadow: inset 0 1px #ffffff05,0 8px 22px #0002;
+}
+.card:hover, .card:focus-within {
+  border-color: #ae88ff80;
+  box-shadow: 0 10px 32px #07061180;
+}
+@media(max-width:600px) {
+  .card {border-radius: 16px}
+  .shelf-head {gap: 9px}
+  .pass {flex-basis: 80%}
+}

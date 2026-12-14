@@ -16,7 +16,7 @@ Is release ke liye naya SQL ya environment variable required nahi hai. `website.
 - **Binance Pay** ke liye apna receiving `BINANCE_PAY_ID`, read-only `BINANCE_API_KEY` aur `BINANCE_API_SECRET` server par configure karein. Trading aur withdrawals ki permission zaroori nahi hai. Website par USDT supported hai. `BINANCE_PAY_ASSETS` mein USDT included hona chahiye. Limits `MIN_DEPOSIT_BINANCE`, `MAX_DEPOSIT_BINANCE` aur `BINANCE_ORDER_LOOKBACK_MIN` se set hoti hain.
 - User Pay ID par USDT bhejkar Binance Pay history se exact Order ID enter karega. Amount aur Order ID ko private rakhein. Server incoming transfer ka asset, time, amount aur ID match karta hai. Transfer claim karne wale ki identity Binance Pay se independently verify nahi hoti. Bot aur website duplicate credit rokne ke liye ek hi transaction ID use karte hain.
 - Binance verification pending ho to usi ID se retry karein. Dobara payment karne se pehle wallet history check karein. Agar Pay ID nahi khul rahi hai, server logs mein migration aur gateway settings check karein.
-- React aur Motion ka compiled bundle ZIP mein included hai. Render par Node build ki zaroorat nahi hai. Frontend source edit karne ke baad `cd frontend`, `npm ci` aur `npm run build` chalakar `web/assets/interactive.js` bhi commit karein. Device ki reduced motion setting supported hai.
+- React aur Motion ka compiled bundle ZIP mein included hai. Render par Node build ki zaroorat nahi hai. Frontend source edit karne ke baad `cd frontend`, `npm ci` aur `npm run build` chalakar `web/assets/bits.js` aur `web/assets/bits.css` bhi commit karein. Device ki reduced motion setting supported hai.
 
 ## v55 se upgrade
 

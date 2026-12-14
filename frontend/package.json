@@ -2,7 +2,7 @@
   "name": "cuppons-ui",
   "private": true,
   "scripts": {
-    "build": "esbuild index.jsx --bundle --format=esm --target=es2020 --minify --legal-comments=eof --outfile=../web/assets/interactive.js"
+    "build": "esbuild index.jsx --bundle --format=esm --target=es2020 --minify --legal-comments=eof --outfile=../web/assets/bits.js"
   },
   "dependencies": {
     "motion": "^12.43.0",

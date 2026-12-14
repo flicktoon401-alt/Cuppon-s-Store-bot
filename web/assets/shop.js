@@ -385,7 +385,7 @@ view(read('cupponsView') === 'list' && innerWidth > 760 ? 'list' : 'grid');
 let showPlans;
 let featuredPlans = [];
 load();
-import('./interactive.js')
+import('./bits.js')
   .then((ui) => {
     showPlans = ui.startStorefront();
     if (ready) showPlans(featuredPlans);
