@@ -14,9 +14,9 @@
   --ink: #171622;
   --muted: #6e6c80;
   --line: #e5e5ed;
-  --violet: #603bed;
-  --dark: #4922cf;
-  --soft: #f0edff;
+  --violet: #7226da;
+  --dark: #5913b7;
+  --soft: #f4edff;
   --good: #108554;
   --bad: #c13939;
   --paper: #fafafd;
@@ -247,7 +247,7 @@ nav,
   gap: 8px;
   letter-spacing: -0.048em;
 }
-.brand span {
+.brand [data-brand] {
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -327,80 +327,6 @@ nav {
   padding: 10px 14px;
   border-radius: 10px;
   margin-top: 15px;
-}
-.hero {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  background: linear-gradient(113deg, #4c2bdb, #6036ed 51%, #5a34ec);
-  border-radius: 24px;
-  height: clamp(292px, 24vw, 340px);
-  margin: 26px 0 0;
-  color: white;
-}
-.hero:before,
-.hero:after {
-  content: '';
-  position: absolute;
-  width: 520px;
-  height: 520px;
-  border-radius: 50%;
-  border: 1px solid #ffffff18;
-  left: -355px;
-  top: -202px;
-  z-index: -1;
-}
-.hero:after {
-  width: 660px;
-  height: 660px;
-  top: -255px;
-  left: -442px;
-}
-.art {
-  position: absolute;
-  height: 100%;
-  width: 53%;
-  right: 1.6%;
-  top: 0;
-  object-fit: contain;
-  z-index: -1;
-  mask-image:
-    linear-gradient(to right, transparent, #000 12%, #000 90%, transparent),
-    linear-gradient(to bottom, transparent, #000 2%, #000 96%, transparent);
-  mask-composite: intersect;
-}
-.hero-copy {
-  padding-left: 5%;
-}
-h1 {
-  word-spacing: 0.035em;
-  font-weight: 780;
-  font-size: clamp(43px, 4.05vw, 59px);
-  letter-spacing: -0.038em;
-  line-height: 1.1;
-}
-.hero-copy p {
-  margin: 15px 0 24px;
-  font-size: clamp(14px, 1.18vw, 17px);
-  color: #eeeaff;
-  letter-spacing: -0.01em;
-}
-.actions {
-  gap: 26px;
-}
-.hero .light {
-  padding: 0 21px;
-  gap: 14px;
-  min-height: 45px;
-}
-.how {
-  font-size: 14px;
-  color: white;
-}
-.how:hover {
-  color: #fff4aa;
 }
 #catalog {
   padding-top: 27px;
@@ -1190,9 +1116,6 @@ button.telegram:hover {
   .add {
     padding: 0 12px;
   }
-  .hero-copy {
-    padding-left: 4.5%;
-  }
 }
 @media (max-width: 990px) {
   #products {
@@ -1208,37 +1131,6 @@ button.telegram:hover {
   }
   .sign {
     margin-left: 5px;
-  }
-  .hero {
-    height: 260px;
-  }
-  .art {
-    width: 51%;
-    right: 0;
-  }
-  .hero-copy p {
-    max-width: 280px;
-    text-wrap: balance;
-    margin: 12px 0 18px;
-  }
-  h1 {
-    font-size: 38px;
-  }
-  .actions {
-    gap: 16px;
-  }
-  .hero .light {
-    padding: 0 14px;
-    gap: 8px;
-  }
-  .art {
-    height: auto;
-    top: 50%;
-    transform: translateY(-50%);
-    mask-image:
-      radial-gradient(ellipse at center, #000 59%, #000a 67%, transparent 78%),
-      linear-gradient(to bottom, transparent, #000 4%, #000 90%, transparent);
-    mask-composite: intersect;
   }
 }
 @media (max-width: 760px) {
@@ -1259,7 +1151,7 @@ button.telegram:hover {
     width: 32px;
     height: 32px;
   }
-  .brand span {
+  .brand [data-brand] {
     max-width: 46vw;
   }
   .bar nav {
@@ -1291,27 +1183,6 @@ button.telegram:hover {
   }
   .search input::placeholder {
     font-size: 14px;
-  }
-  .hero {
-    height: 223px;
-    border-radius: 18px;
-    margin-top: 16px;
-  }
-  h1 {
-    font-size: clamp(28px, 5.1vw, 36px);
-  }
-  .hero-copy p {
-    font-size: 13px;
-    max-width: 235px;
-    margin: 10px 0 16px;
-  }
-  .hero .light {
-    font-size: 13px;
-    min-height: 38px;
-    border-radius: 10px;
-  }
-  .how {
-    display: none;
   }
   #catalog {
     padding-top: 18px;
@@ -1468,34 +1339,6 @@ button.telegram:hover {
   .wrap {
     width: 92%;
   }
-  .hero {
-    height: clamp(166px, 44vw, 216px);
-  }
-  .hero-copy {
-    padding-left: 5%;
-  }
-  h1 {
-    font-size: clamp(20px, 5.65vw, 30px);
-    line-height: 1.15;
-  }
-  .hero-copy p {
-    display: none;
-  }
-  .hero .light {
-    margin-top: 17px;
-    padding: 0 11px;
-    gap: 5px;
-    font-size: 12px;
-    min-height: 34px;
-    border-radius: 9px;
-  }
-  .hero .light .i {
-    width: 15px;
-  }
-  .art {
-    width: 58%;
-    right: -4%;
-  }
   .toolbar h2 {
     font-size: 20px;
   }
@@ -1573,16 +1416,6 @@ button.telegram:hover {
   .list .price {
     text-align: right;
   }
-  .hero:before,
-  .hero:after {
-    display: none;
-  }
-  .hero .light {
-    font-size: 11px;
-  }
-  h1 {
-    font-size: 19px;
-  }
 }
 @media (max-width: 370px) {
   .card {
@@ -1598,12 +1431,14 @@ button.telegram:hover {
   .stock-toggle {
     font-size: 11px;
   }
-  .brand span {
+  .brand [data-brand] {
     max-width: 40vw;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
   }
@@ -1623,39 +1458,9 @@ button.telegram:hover {
 #mobile [data-act='saved'][aria-pressed='true'] {
   color: var(--violet);
 }
-.bar #notice {
-  margin: 0 0 0 clamp(-49px, -2.8vw, -10px);
-  padding: 4px 8px;
-  font-size: 11px;
-  font-weight: 600;
-}
 .showing-saved #mobile button:first-child {
   color: #67657a;
 }
-@media (max-width: 1180px) {
-  .bar #notice {
-    margin-left: -12px;
-  }
-}
-@media (max-width: 760px) {
-  .bar #notice {
-    margin-left: 0;
-  }
-}
-@media (max-width: 380px) {
-  .bar #notice {
-    position: absolute;
-    top: 13px;
-    left: 48%;
-    font-size: 0;
-    padding: 3px;
-  }
-  .bar #notice:after {
-    content: 'Demo';
-    font-size: 10px;
-  }
-}
-
 button[aria-busy='true'] {
   cursor: progress;
   opacity: 0.65;

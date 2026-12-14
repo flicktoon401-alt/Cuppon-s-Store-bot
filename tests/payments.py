@@ -29,7 +29,7 @@ def check(browser, width, height, shots=False):
             return document.documentElement.scrollWidth<=innerWidth && d.scrollWidth<=d.clientWidth;
         }""")
         if shots:
-            page.screenshot(path=f"/tmp/v58-{width}-{name}.png")
+            page.screenshot(path=f"/tmp/v59-{width}-{name}.png")
 
     capture("hero")
     page.locator(".card .save").first.click()
@@ -100,12 +100,20 @@ def check(browser, width, height, shots=False):
     act("close")
     page.emulate_media(reduced_motion="reduce")
     page.reload(wait_until="networkidle")
-    expect(page.locator(".pause-copy")).to_have_count(0)
+    page.get_by_role("button", name="Next featured plans").click()
+    assert page.locator(".rail").evaluate("el => el.scrollLeft > 0")
+    running = page.evaluate(
+        "document.getAnimations().map(a => [a.constructor.name,a.effect.target.tagName,a.transitionProperty,a.animationName])"
+    )
+    assert not running, running
     act("wallet")
     act("topUp")
     page.locator("[data-method=binance]").click()
     page.wait_for_timeout(100)
-    assert page.evaluate("document.getAnimations().length===0")
+    running = page.evaluate(
+        "document.getAnimations().map(a => [a.constructor.name,a.effect.target.tagName,a.transitionProperty,a.animationName])"
+    )
+    assert not running, running
     assert not errors, errors
     page.close()
     print(width, "payment flows passed", flush=True)

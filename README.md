@@ -1,9 +1,10 @@
-# Cuppons Store v58 — Telegram bot and storefront
+# Cuppon's Store v59 — Telegram bot and storefront
 
-The web wallet supports Razorpay UPI and Binance Pay. React and Motion add an animated storefront, cart feedback and payment transitions. The compiled browser assets are included.
+The dark storefront shows up to five in-stock subscriptions with their catalog prices. Select a card for details, or swipe to compare plans on mobile. The web wallet supports Razorpay UPI and Binance Pay. React and Motion add an animated storefront, cart feedback and payment transitions. The compiled browser assets are included.
 
 | Current Supabase setup | Run in the SQL Editor before deploying |
 | --- | --- |
+| v58 | No SQL required |
 | v56 or v57 | [upgrade_v58.sql](upgrade_v58.sql) |
 | v55 | [upgrade_v56.sql](upgrade_v56.sql) followed by [upgrade_v58.sql](upgrade_v58.sql) |
 | Fresh installation | [schema.sql](schema.sql) |
@@ -305,7 +306,7 @@ Tap below to buy now, or stop future alerts.
 - Group clean-up: bot deletes "X joined", "X left" and "pinned a message" lines (Settings -> Clean group join/leave messages). Bot must be group admin with "Delete messages" (and "Pin messages" for pinning).
 
 
-## v58 website
+## v59 website
 Bot ke **usi server** par website chalti hai: `https://<your-app>.onrender.com/`. Wallet, prices (markup), live stock, supplier purchase, referral aur group feed sab bot jaisa hi hai.
 Files: `website.py` (backend `/w/api/*`) · `web/index.html` aur `web/assets/` (storefront) · bot me **Open Website** button (ab normal link, browser me khulta hai, Mini App nahi).
 
@@ -330,7 +331,7 @@ Files: `website.py` (backend `/w/api/*`) · `web/index.html` aur `web/assets/` (
 
 **Dhyan rakho**
 - Forgot password abhi nahi hai: user ko support se contact karna hota hai.
-- Mobile par usi phone ka QR scan nahi hota: user screenshot lekar UPI app ke gallery-scan se pay kar sakta hai (page par likha hai).
+- Mobile par usi phone ka QR scan nahi hota: download button se QR save karke UPI app ke gallery-scan se pay kar sakte hain.
 - Local verification ke steps [DEPLOY.md](DEPLOY.md) mein hain. Live integrations ko production se pehle staging mein verify karein.
 
 

@@ -1,53 +1,3 @@
-/* The heading keeps a fixed line box while its first phrase rolls over. */
-#headline .rolling {
-  position: relative;
-  height: 1.1em;
-  perspective: 600px;
-  white-space: nowrap;
-  clip-path: inset(-6% -24% -8% -3%);
-}
-#headline b {
-  font-weight: inherit;
-}
-.rolling b {
-  position: absolute;
-  left: 0;
-  top: 0;
-}
-.ink-line {
-  position: relative;
-  white-space: nowrap;
-}
-.ink-line svg {
-  position: absolute;
-  width: 98%;
-  left: 1%;
-  bottom: -0.08em;
-  height: 0.16em;
-  overflow: visible;
-}
-.comet {
-  position: absolute;
-  pointer-events: none;
-  right: 0;
-  top: 0;
-  width: 53%;
-  height: 100%;
-}
-.pause-copy {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  border-radius: 50%;
-  width: 30px;
-  height: 30px;
-  color: white;
-  background: #28109566;
-  border: 1px solid #ffffff55;
-}
-.pause-copy:hover {
-  background: #2b1391;
-}
 .flight {
   position: fixed;
   margin: -19px 0 0 -19px;
@@ -67,20 +17,6 @@
 }
 .flight.saved svg {
   fill: currentColor;
-}
-@media (max-width: 560px) {
-  .pause-copy {
-    width: 25px;
-    height: 25px;
-    right: 8px;
-    bottom: 7px;
-  }
-  .pause-copy svg {
-    width: 11px;
-  }
-  #headline .rolling {
-    height: 1.15em;
-  }
 }
 .funds {
   gap: 18px;

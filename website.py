@@ -1,4 +1,4 @@
-"""v58 website: premium storefront served by the bot's own web server.
+"""v59 website: premium storefront served by the bot's own web server.
 
 Same wallet, same prices, same supplier stock as the Telegram bot.
   /                     the website (web/index.html)
@@ -45,6 +45,7 @@ from db import DBError
 from fmt import RATE
 
 log = logging.getLogger("website")
+STORE_NAME = "Cuppon's Store"
 SIX = Decimal("0.000001")
 INDEX = Path(__file__).parent / "web" / "index.html"
 ASSETS = INDEX.parent / "assets"
@@ -401,7 +402,7 @@ async def h_config(request):
         {
             "ok": True,
             "demo": getattr(ctx, "demo", False),
-            "name": C.BOT_NAME,
+            "name": STORE_NAME,
             "bot": bot,
             "support": C.SUPPORT_USERNAME,
             "channel": C.JOIN_LINK,
@@ -562,8 +563,8 @@ async def h_signup(request):
             await asyncio.to_thread(
                 _send_mail,
                 email,
-                f"{C.BOT_NAME}: your verification code",
-                f"Your {C.BOT_NAME} verification code is {code}\nIt is valid for 10 minutes. If this was not you, ignore this email.",
+                f"{STORE_NAME}: your verification code",
+                f"Your {STORE_NAME} verification code is {code}\nIt is valid for 10 minutes. If this was not you, ignore this email.",
             )
         except Exception:
             log.exception("OTP email failed")
