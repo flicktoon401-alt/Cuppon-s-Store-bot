@@ -1,4 +1,8 @@
-# Cuppons Store v58
+# Cuppon's Store v59
+
+## v58 se upgrade
+
+Is release ke liye naya SQL ya environment variable required nahi hai. `website.py` aur poora `web/` folder ek saath deploy karein. Website ka naam Cuppon's Store hai. Telegram bot ka `BOT_NAME` apni existing setting use karta hai. Dark homepage ke featured cards catalog se 5 tak available plans, unki duration aur dono prices dikhate hain. Mobile par swipe karein ya desktop par arrow buttons use karein. Card select karne par product details khulti hain.
 
 ## v56 ya v57 se upgrade
 
@@ -12,7 +16,7 @@
 - **Binance Pay** ke liye apna receiving `BINANCE_PAY_ID`, read-only `BINANCE_API_KEY` aur `BINANCE_API_SECRET` server par configure karein. Trading aur withdrawals ki permission zaroori nahi hai. Website par USDT supported hai. `BINANCE_PAY_ASSETS` mein USDT included hona chahiye. Limits `MIN_DEPOSIT_BINANCE`, `MAX_DEPOSIT_BINANCE` aur `BINANCE_ORDER_LOOKBACK_MIN` se set hoti hain.
 - User Pay ID par USDT bhejkar Binance Pay history se exact Order ID enter karega. Amount aur Order ID ko private rakhein. Server incoming transfer ka asset, time, amount aur ID match karta hai. Transfer claim karne wale ki identity Binance Pay se independently verify nahi hoti. Bot aur website duplicate credit rokne ke liye ek hi transaction ID use karte hain.
 - Binance verification pending ho to usi ID se retry karein. Dobara payment karne se pehle wallet history check karein. Agar Pay ID nahi khul rahi hai, server logs mein migration aur gateway settings check karein.
-- React aur Motion ka compiled bundle ZIP mein included hai. Render par Node build ki zaroorat nahi hai. Frontend source edit karne ke baad `cd frontend`, `npm ci` aur `npm run build` chalakar `web/assets/interactive.js` bhi commit karein. Reduced motion aur headline pause controls supported hain.
+- React aur Motion ka compiled bundle ZIP mein included hai. Render par Node build ki zaroorat nahi hai. Frontend source edit karne ke baad `cd frontend`, `npm ci` aur `npm run build` chalakar `web/assets/interactive.js` bhi commit karein. Device ki reduced motion setting supported hai.
 
 ## v55 se upgrade
 
@@ -61,7 +65,7 @@ Open `http://127.0.0.1:3000/`. Create an account with made-up details, for examp
 
 ## Files
 
-- `web/index.html`, `web/assets/store.css`, `shop.js`, `cart.js`, `account.js` and `ui.js` contain the responsive storefront. The app loads its styles, scripts, illustration, fonts and common brand icons locally.
+- `web/index.html`, `web/assets/store.css`, `web/assets/storefront.css`, `shop.js`, `cart.js`, `account.js` and `ui.js` contain the responsive storefront. The app loads its styles, scripts, plan artwork, fonts and common brand icons locally.
 - `website.py` handles the web routes. `main.py` shares Telegram confirmation, delivery and Razorpay processing with the bot.
 - `upgrade_v56.sql` and `upgrade_v58.sql` are included in `schema.sql`. They add database functions and permissions without replacing existing tables.
-- The banner illustration was created for this store with OpenAI image generation. DM Sans, Plus Jakarta Sans, Lucide and Simple Icons license files are in `licenses/`. Product names and marks belong to their respective owners.
+- The cup logo is a web adaptation of the supplied artwork. See `licenses/featured-photos.md` for the source photographs. DM Sans, Plus Jakarta Sans, Lucide and Simple Icons license files are in `licenses/`. Product names and marks belong to their respective owners.

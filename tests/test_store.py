@@ -242,6 +242,7 @@ class StoreTests(AioHTTPTestCase):
         self.assertEqual((await self.get("me"))["me"]["balance_usd"], 50)
 
     async def test_catalog_and_routes(self):
+        self.assertEqual((await self.get("config"))["name"], "Cuppon's Store")
         self.assertEqual((await self.client.get("/health")).status, 200)
         self.assertEqual((await self.client.get("/")).status, 200)
         self.assertEqual((await self.client.get("/w/assets/shop.js")).status, 200)

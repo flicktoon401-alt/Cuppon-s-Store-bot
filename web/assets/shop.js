@@ -15,6 +15,7 @@ import {
   save,
   fly,
   price,
+  usd,
   rupees,
   logo,
   product,
@@ -81,19 +82,56 @@ function drawCategories() {
   $('#categories').innerHTML = ['', ...names]
     .map(
       (name) =>
-        `<button class="chip" data-act="category" data-name="${esc(name)}" aria-pressed="${active === name}">${icon(categories.get(name) || 'shapes')}${esc(name || 'All products')}</button>`,
+        `<button class="chip" data-act="category" data-name="${esc(name)}" aria-pressed="${active === name}">${icon(categories.get(name) || 'shapes')}${esc(name || 'All')}</button>`,
     )
     .join('');
   categoryArrows();
 }
-function card(p) {
-  const kept = saved.has(p.key);
+function planName(p) {
   // Only split an unambiguous duration at the end of a supplier title.
   const duration = p.name.match(
     /\b(\d+\s*(?:days?|months?|years?|weeks?|hrs?|mos?|yrs?)|lifetime)\s*\)?$/i,
   );
   const title = duration ? p.name.slice(0, duration.index).replace(/[\s|·,(:–—-]+$/, '') : p.name;
   const subtitle = duration ? duration[1] : p.category;
+  return { title: title || p.name, term: subtitle, timed: !!duration };
+}
+const covers = new Map([
+  ['Streaming', 'theater'],
+  ['Social', 'studio'],
+  ['Music', 'live'],
+  ['AI Tools', 'aurora'],
+  ['Design', 'paint'],
+  ['Gaming', 'gaming'],
+  ['VPN', 'digital'],
+  ['Education', 'mac'],
+  ['Software', 'mac'],
+]);
+function spotlightPlans() {
+  const seen = new Set();
+  const plans = [];
+  for (const p of state.products) {
+    if (!inStock(p)) continue;
+    const name = planName(p);
+    const group = p.brand || name.title.toLowerCase();
+    if (seen.has(group) || name.title.length > 40) continue;
+    seen.add(group);
+    const cover = covers.get(p.category) || 'digital';
+    plans.push({
+      ...name,
+      key: p.key,
+      brand: p.brand,
+      cover: '/w/assets/features/' + cover + '.webp',
+      price: usd(p.usd),
+      local: rupees(p.inr),
+    });
+    if (plans.length === 5) break;
+  }
+  return plans;
+}
+function card(p) {
+  const kept = saved.has(p.key);
+  const { title, term: subtitle, timed: duration } = planName(p);
   return `<article class="card" data-key="${esc(p.key)}">
     ${logo(p)}
     <button class="square save" data-act="save" aria-pressed="${kept}" aria-label="Save ${esc(p.name)}">${icon('heart')}</button>
@@ -118,6 +156,18 @@ function render(reset = false) {
         .split(/\s+/)
         .every((w) => (p.name + ' ' + p.category + ' ' + (p.brand || '')).toLowerCase().includes(w)),
   );
+  // When the full selection is shown, give the first row to other available plans.
+  if (
+    !text &&
+    !onlySaved &&
+    !active &&
+    sort.value === 'featured' &&
+    results.filter(inStock).length >= 7
+  ) {
+    const featuredKeys = new Set(featuredPlans.slice(0, 3).map((p) => p.key));
+    const top = results.filter((p) => inStock(p) && !featuredKeys.has(p.key)).slice(0, 4);
+    results = [...top, ...results.filter((p) => !top.includes(p))];
+  }
   if (sort.value === 'low') results.sort((a, b) => a.usd - b.usd);
   if (sort.value === 'high') results.sort((a, b) => b.usd - a.usd);
   if (sort.value === 'name') results.sort((a, b) => a.name.localeCompare(b.name));
@@ -176,7 +226,10 @@ function view(mode) {
   save('cupponsView', mode);
 }
 async function load(refresh = false) {
-  if (!ready) grid.innerHTML = '<div class="skeleton"></div>'.repeat(8);
+  if (!ready) {
+    grid.innerHTML = '<div class="skeleton"></div>'.repeat(8);
+    $('.hero').hidden = false;
+  }
   const btn = $('[data-act=reload]');
   btn.disabled = true;
   try {
@@ -196,13 +249,17 @@ async function load(refresh = false) {
     $('#rate').textContent = 'Wallet rate · 1 USDT = ' + rupees(rate);
     $('#updated').textContent =
       'Refresh catalog · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    featuredPlans = spotlightPlans();
     ready = true;
+    showPlans?.(featuredPlans);
     drawCategories();
     render();
     cartBadge();
   } catch (e) {
-    if (!ready) grid.innerHTML = empty('cloud', 'Catalog unavailable', e.message, 'reload', 'Try again');
-    else toast(e.message);
+    if (!ready) {
+      grid.innerHTML = empty('cloud', 'Catalog unavailable', e.message, 'reload', 'Try again');
+      $('.hero').hidden = true;
+    } else toast(e.message);
   } finally {
     btn.disabled = false;
   }
@@ -267,6 +324,9 @@ Object.assign(actions, {
     limit += 20;
     render();
   },
+  feature(btn) {
+    return actions.detail(btn);
+  },
   detail(btn) {
     const p = product(btn.closest('[data-key]').dataset.key);
     panel(
@@ -322,21 +382,23 @@ document.addEventListener('keydown', (e) => {
   }
 });
 view(read('cupponsView') === 'list' && innerWidth > 760 ? 'list' : 'grid');
+let showPlans;
+let featuredPlans = [];
 load();
 import('./interactive.js')
-  .then((ui) => ui.startStorefront())
+  .then((ui) => {
+    showPlans = ui.startStorefront();
+    if (ready) showPlans(featuredPlans);
+  })
   .catch(() => {
-    /* Static headline remains usable. */
+    $('#spotlight .rail')?.remove();
+    $('#headline').textContent = 'Digital subscriptions';
   });
 state.configReady = api('/config')
   .then((cfg) => {
     state.cfg = cfg;
     setUser(cfg.me);
     if (cfg.maintenance) render();
-    document.title = cfg.name + ' — Digital subscriptions';
-    document
-      .querySelectorAll('[data-brand]')
-      .forEach((node) => (node.textContent = cfg.name === 'Cuppons Store' ? 'Cuppons' : cfg.name));
     if (cfg.maintenance || cfg.demo) {
       $('#notice').hidden = false;
       if (cfg.demo) $('.wrap.bar .brand').after($('#notice'));

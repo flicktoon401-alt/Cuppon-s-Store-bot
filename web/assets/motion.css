@@ -115,30 +115,6 @@ header {
 #categories {
   overscroll-behavior-x: contain;
 }
-#headline span {
-  display: block;
-}
-.glints {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
-}
-.glints i {
-  position: absolute;
-  top: 28%;
-  left: 47%;
-  width: 17px;
-  aspect-ratio: 1;
-  background: #fff7bf;
-  clip-path: polygon(50% 0, 61% 37%, 100% 50%, 61% 63%, 50% 100%, 39% 63%, 0 50%, 39% 37%);
-}
-.glints i + i {
-  top: 72%;
-  left: 94%;
-  width: 12px;
-  background: #f0dcff;
-}
 @media (max-width: 760px) {
   :root {
     --head-height: 110px;
@@ -162,9 +138,6 @@ header {
   }
   .to-top {
     right: 2px;
-  }
-  .glints {
-    display: none;
   }
   .raised #mobile {
     box-shadow: 0 -4px 20px #24164e0b;
@@ -194,45 +167,7 @@ header {
     --exit: 0;
   }
   .art {
-    translate: 0 calc(17% * var(--exit));
-  }
-  .hero-copy {
     translate: 0 calc(7% * var(--exit));
-  }
-  .hero::before {
-    translate: 0 calc(-7% * var(--exit));
-  }
-  .hero::after {
-    translate: 0 calc(-13% * var(--exit));
-  }
-  .glints i {
-    transform: translateY(calc(var(--exit) * 73px)) rotate(calc(var(--exit) * 100deg));
-  }
-  .glints i + i {
-    transform: translateY(calc(var(--exit) * -52px)) rotate(calc(var(--exit) * -90deg));
-  }
-  .intro #headline span,
-  .intro .hero-copy p,
-  .intro .actions {
-    animation: line-in 0.61s var(--ease) backwards;
-  }
-  .intro #headline span + span {
-    animation-delay: 70ms;
-  }
-  .intro .hero-copy p {
-    animation-delay: 125ms;
-  }
-  .intro .actions {
-    animation-delay: 170ms;
-  }
-  .intro .glints i {
-    animation: glimmer 0.72s 0.22s var(--ease) backwards;
-  }
-  .intro .glints i + i {
-    animation-delay: 0.35s;
-  }
-  .intro .art {
-    animation: unveil 0.8s var(--ease) backwards;
   }
   .chip[aria-pressed='true'] .i {
     animation: select-chip 0.36s var(--ease);
@@ -267,7 +202,7 @@ header {
       box-shadow: 0 12px 26px -10px #30246624;
     }
     .card .logo,
-    .light .i,
+    .browse-link .i,
     .to-top .i {
       transition:
         translate 0.28s var(--ease),
@@ -276,49 +211,12 @@ header {
     .card:hover .logo {
       scale: 1.05;
     }
-    .hero .light:hover .i {
+    .browse-link:hover .i {
       translate: 0 3px;
     }
     .to-top:hover .i {
       translate: 0 -2px;
     }
-  }
-}
-@keyframes line-in {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-    clip-path: inset(0 0 65%);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-    clip-path: inset(-12% 0);
-  }
-}
-@keyframes unveil {
-  from {
-    opacity: 0.25;
-    scale: 0.93;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-  }
-}
-@keyframes glimmer {
-  from {
-    opacity: 0;
-    scale: 0.2;
-    rotate: -55deg;
-  }
-  60% {
-    scale: 1.16;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-    rotate: 0deg;
   }
 }
 @keyframes select-chip {

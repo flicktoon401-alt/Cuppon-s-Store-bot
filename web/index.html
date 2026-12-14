@@ -3,28 +3,30 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#101014" />
     <meta
       name="description"
-      content="Browse digital subscriptions and software, compare plans and access deliveries in your order history."
+      content="Browse Cuppon's Store for digital subscriptions and software, compare plans and access deliveries in your order history."
     />
-    <title>Cuppons Store — Digital subscriptions</title>
-    <link rel="icon" href="/w/assets/mark.svg" type="image/svg+xml" />
+    <title>Cuppon's Store — Digital subscriptions</title>
+    <link rel="icon" href="/w/assets/favicon.png" type="image/png" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/w/assets/jakarta.woff2" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/w/assets/dm.woff2" />
     <link rel="stylesheet" href="/w/assets/store.css" />
     <link rel="stylesheet" href="/w/assets/motion.css" />
     <link rel="stylesheet" href="/w/assets/interactive.css" />
+    <link rel="stylesheet" href="/w/assets/storefront.css" />
     <script type="module" src="/w/assets/shop.js"></script>
   </head>
   <body>
     <header>
       <div class="wrap bar">
-        <a class="brand" href="/" aria-label="Store home"
-          ><img src="/w/assets/mark.svg" alt="" width="40" height="40" /><span data-brand
-            >Cuppons</span
-          ></a
-        >
+        <a class="brand" href="/" aria-label="Cuppon's Store home">
+          <span class="mascot"
+            ><img src="/w/assets/cuppons-store.webp" alt="" width="52" height="52"
+          /></span>
+          <span data-brand>Cuppon's <em>Store</em></span>
+        </a>
         <div class="find">
           <label class="search"
             ><i data-icon="search"></i>
@@ -33,7 +35,7 @@
               aria-label="Search products"
               type="search"
               autocomplete="off"
-              placeholder="Search products and brands"
+              placeholder="Search products"
             />
             <kbd>/</kbd>
           </label>
@@ -67,26 +69,18 @@
     </header>
     <main class="wrap">
       <div id="notice" role="status" hidden></div>
-      <section class="hero intro" aria-labelledby="headline">
-        <img
-          src="/w/assets/bag.webp"
-          alt=""
-          fetchpriority="high"
-          class="art"
-          width="1728"
-          height="910"
-        />
-        <div class="glints" aria-hidden="true"><i></i><i></i></div>
-        <div class="hero-copy">
-          <div id="headline-wrap">
-            <h1 id="headline"><span>Premium apps.</span> <span>Smarter prices.</span></h1>
-          </div>
-          <p>One wallet for streaming, AI tools, gaming and more.</p>
-          <div class="actions">
-            <button class="light" data-act="browse">
-              Explore products <i data-icon="arrow-down"></i>
+      <section class="hero" aria-label="Featured plans" aria-roledescription="carousel">
+        <div id="spotlight">
+          <div class="shelf-head">
+            <h1 id="headline">Featured plans</h1>
+            <button class="browse-link" data-act="browse">
+              Browse all <i data-icon="arrow-down"></i>
             </button>
-            <button class="how" data-act="how"><i data-icon="circle-play"></i>How it works</button>
+          </div>
+          <div class="rail" aria-hidden="true">
+            <div class="pass"></div>
+            <div class="pass"></div>
+            <div class="pass"></div>
           </div>
         </div>
       </section>
@@ -142,11 +136,12 @@
     <footer>
       <div class="wrap">
         <div class="footer-row">
-          <a class="brand" href="/"
-            ><img src="/w/assets/mark.svg" alt="" width="32" height="32" /><span data-brand
-              >Cuppons</span
-            ></a
-          >
+          <a class="brand" href="/" aria-label="Cuppon's Store home">
+            <span class="mascot"
+              ><img src="/w/assets/cuppons-store.webp" alt="" width="52" height="52"
+            /></span>
+            <span data-brand>Cuppon's <em>Store</em></span>
+          </a>
           <button data-act="how">How it works</button>
           <button data-act="orders">My orders</button>
           <button data-act="support"><i data-icon="headset"></i> Support</button>

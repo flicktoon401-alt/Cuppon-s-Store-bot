@@ -161,4 +161,3 @@ const sizes = new ResizeObserver(measure);
 for (const element of [header, hero, document.body]) sizes.observe(element);
 mobile.addEventListener('change', initializeReveal);
 initializeReveal();
-setTimeout(() => hero.classList.remove('intro'), 1100);

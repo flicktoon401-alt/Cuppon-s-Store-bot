@@ -1,7 +1,15 @@
-import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LazyMotion, domAnimation, m, AnimatePresence, useReducedMotion, useInView } from 'motion/react';
+import { LazyMotion, domAnimation, m } from 'motion/react';
+
+const motionSetting = matchMedia('(prefers-reduced-motion: reduce)');
+function observeMotion(notify) {
+  motionSetting.addEventListener('change', notify);
+  return () => motionSetting.removeEventListener('change', notify);
+}
+function useReducedMotion() {
+  return useSyncExternalStore(observeMotion, () => motionSetting.matches);
+}
 
 const ease = [0.19, 0.85, 0.22, 1];
 const spring = { type: 'spring', stiffness: 380, damping: 30 };
@@ -13,103 +21,154 @@ function Icon({ name }) {
   );
 }
 
-const phrases = ['Premium apps.', 'Movie nights.', 'Music picks.', 'AI essentials.'];
-function Headline() {
+// Use native horizontal scrolling for touch, trackpad and keyboard navigation.
+function PassArt({ plan }) {
+  const { brand, cover } = plan;
+  if (brand === 'netflix')
+    return (
+      <svg className="pass-symbol" viewBox="0 0 144 240" aria-hidden="true">
+        <defs>
+          <linearGradient id="red-edge" x2="1" y2="0">
+            <stop stopColor="#660009" />
+            <stop offset=".64" stopColor="#aa0919" />
+            <stop offset="1" stopColor="#ed1521" />
+          </linearGradient>
+          <linearGradient id="red-fold" x1="0" x2="1" y2=".2">
+            <stop stopColor="#fd3031" />
+            <stop offset=".55" stopColor="#d00514" />
+            <stop offset="1" stopColor="#ff2430" />
+          </linearGradient>
+          <linearGradient id="red-depth" x1="0" x2="0.6" y2="1">
+            <stop stopColor="#ef0914" />
+            <stop offset=".65" stopColor="#890009" />
+            <stop offset="1" stopColor="#240003" />
+          </linearGradient>
+        </defs>
+        <path d="M4 4H52V231L4 236Z" fill="url(#red-edge)" />
+        <path d="M92 4H140V236L92 231Z" fill="url(#red-depth)" />
+        <path d="M4 4H52L140 236 92 231Z" fill="url(#red-fold)" />
+        <path d="M5 5L92 230M52 5L139 235" stroke="#ff7374" opacity=".55" />
+      </svg>
+    );
+  if (brand === 'spotify')
+    return (
+      <span aria-hidden="true" className="record">
+        <span>
+          <svg>
+            <use href="/w/assets/brands.svg#spotify" />
+          </svg>
+        </span>
+      </span>
+    );
+  if (brand === 'openai' || brand === 'youtube' || brand === 'canva')
+    return (
+      <svg className="pass-symbol" aria-hidden="true">
+        <use href={'/w/assets/brands.svg#' + brand} />
+      </svg>
+    );
+  return <img className="pass-picture" src={cover} alt="" loading="lazy" />;
+}
+
+function Spotlight({ plans }) {
   const reduce = useReducedMotion();
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const host = useRef(null);
-  const visible = useInView(host);
-  const running = visible && !paused && !reduce;
-  useEffect(() => {
-    if (reduce || !visible || paused) return;
-    const id = setInterval(() => {
-      if (!document.hidden && !document.querySelector('dialog[open]'))
-        setIndex((i) => (i + 1) % phrases.length);
-    }, 4300);
-    return () => clearInterval(id);
-  }, [visible, paused, reduce]);
+  const rail = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  function measure() {
+    const node = rail.current;
+    if (!node) return;
+    const left = node.scrollLeft > 2,
+      right = node.scrollLeft + node.clientWidth < node.scrollWidth - 2;
+    setEdges((old) => (old.left === left && old.right === right ? old : { left, right }));
+  }
+  useLayoutEffect(() => {
+    if (!rail.current) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(rail.current);
+    measure();
+    return () => observer.disconnect();
+  }, [plans]);
+  function move(dir) {
+    const node = rail.current;
+    if (!node || node.children.length < 2) return;
+    const step =
+      node.children[1].getBoundingClientRect().left - node.children[0].getBoundingClientRect().left;
+    if (!step) return;
+    const next =
+      dir > 0
+        ? Math.floor((node.scrollLeft + 2) / step) + 1
+        : Math.ceil((node.scrollLeft - 2) / step) - 1;
+    node.scrollTo({ left: Math.floor(next * step), behavior: reduce ? 'instant' : 'smooth' });
+  }
+  if (!plans.length) return <h1 id="headline">Digital subscriptions</h1>;
   return (
     <>
-      <h1 id="headline" ref={host} aria-label="Premium apps. Smarter prices.">
-        <span className="rolling" aria-hidden="true">
-          <AnimatePresence initial={false}>
-            <m.b
-              key={index}
-              initial={{ y: '95%', opacity: 0, rotateX: 50 }}
-              animate={{ y: '0%', opacity: 1, rotateX: 0 }}
-              exit={{ y: '-94%', opacity: 0, rotateX: -45 }}
-              transition={{ duration: reduce ? 0 : 0.62, ease }}
+      <div className="shelf-head">
+        <h1 id="headline">Featured plans</h1>
+        <button data-act="browse" className="browse-link">
+          Browse all <Icon name="arrow-down" />
+        </button>
+        {(edges.left || edges.right) && (
+          <div className="stepper">
+            <button onClick={() => move(-1)} disabled={!edges.left} aria-label="Previous featured plans">
+              <Icon name="chevron-left" />
+            </button>
+            <button onClick={() => move(1)} disabled={!edges.right} aria-label="Next featured plans">
+              <Icon name="chevron-right" />
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="rail" data-count-plans={plans.length} ref={rail} onScroll={measure}>
+        {plans.map((p, i) => {
+          const Frame = reduce ? 'button' : m.button;
+          const motion = reduce
+            ? {}
+            : {
+                initial: { y: 14, opacity: 0 },
+                animate: { y: 0, opacity: 1 },
+                transition: { duration: 0.48, delay: Math.min(i, 2) * 0.07, ease },
+              };
+          return (
+            <Frame
+              key={p.key}
+              className="pass"
+              data-style={p.brand}
+              data-act="feature"
+              data-key={p.key}
+              aria-label={'View ' + p.title + ' ' + p.term + ', ' + p.price + ' USDT'}
+              {...motion}
             >
-              {phrases[index]}
-            </m.b>
-          </AnimatePresence>
-        </span>
-        <span>
-          Smarter{' '}
-          <b className="ink-line">
-            prices.
-            <svg viewBox="0 0 180 15" aria-hidden="true" preserveAspectRatio="none">
-              <m.path
-                d="M3 12 Q79 -3 177 7"
-                fill="none"
-                stroke="#ffd668"
-                strokeWidth="5"
-                strokeLinecap="round"
-                initial={reduce ? false : { pathLength: 0 }}
-                animate={{ pathLength: 1 }}
-                transition={{ delay: 0.54, duration: 0.68, ease }}
-              />
-            </svg>
-          </b>
-        </span>
-      </h1>
-      {running &&
-        createPortal(
-          <svg className="comet" viewBox="0 0 580 300" aria-hidden="true">
-            <defs>
-              <linearGradient id="starlight">
-                <stop stopColor="#fff2bd" stopOpacity="0" />
-                <stop offset="1" stopColor="#fff2bd" />
-              </linearGradient>
-            </defs>
-            {[
-              [0, 0, 1],
-              [47, 46, 0.55],
-            ].map(([dx, dy, size], i) => (
-              <g key={i} transform={`translate(${dx} ${dy}) scale(${size})`}>
-                <m.g
-                  initial={{ opacity: 0 }}
-                  animate={{ x: [5, 258, 487], y: [202, 46, -42], opacity: [0, 1, 0] }}
-                  transition={{
-                    duration: 1.45,
-                    delay: 1.1 + i * 0.17,
-                    ease: 'easeInOut',
-                    repeat: Infinity,
-                    repeatDelay: 5,
-                  }}
+              <span className="art">
+                <PassArt plan={p} />
+              </span>
+              <span className="pass-face">
+                <span className="pass-term">{p.term}</span>
+                <span
+                  className={
+                    'pass-name ' +
+                    (p.title.length > 18 || p.title.split(/\s+/).some((word) => word.length > 9)
+                      ? 'compact-name'
+                      : '')
+                  }
                 >
-                  <path fill="url(#starlight)" d="M-145 90 Q-76 36 0 -1 L0 1 Q-76 40 -145 90" />
-                  <path fill="#fff4bb" d="M0 -11 Q1 -1 11 0 Q1 1 0 11 Q-1 1 -11 0 Q-1 -1 0 -11" />
-                </m.g>
-              </g>
-            ))}
-          </svg>,
-          document.querySelector('.hero'),
-        )}
-      {!reduce &&
-        createPortal(
-          <button
-            className="pause-copy"
-            aria-label={paused ? 'Play headline animation' : 'Pause headline animation'}
-            onClick={() => setPaused((p) => !p)}
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-              <path d={paused ? 'M3 1L13 7 3 13z' : 'M3 2h3v10H3zm5 0h3v10H8z'} />
-            </svg>
-          </button>,
-          document.querySelector('.hero'),
-        )}
+                  {p.title}
+                </span>
+                <span className="pass-base">
+                  <span>
+                    <b>
+                      {p.price} <small>USDT</small>
+                    </b>
+                    <span>≈ {p.local}</span>
+                  </span>
+                  <span className="pass-go">
+                    <Icon name="arrow-up-right" />
+                  </span>
+                </span>
+              </span>
+            </Frame>
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -159,16 +218,18 @@ function Trails() {
 }
 
 export function startStorefront() {
-  createRoot(document.getElementById('headline-wrap')).render(
-    <LazyMotion features={domAnimation}>
-      <Headline />
-    </LazyMotion>,
-  );
   createRoot(document.getElementById('flights')).render(
     <LazyMotion features={domAnimation}>
       <Trails />
     </LazyMotion>,
   );
+  const spot = createRoot(document.getElementById('spotlight'));
+  return (plans) =>
+    spot.render(
+      <LazyMotion features={domAnimation}>
+        <Spotlight plans={plans} />
+      </LazyMotion>,
+    );
 }
 
 function MethodIcon({ upi }) {
