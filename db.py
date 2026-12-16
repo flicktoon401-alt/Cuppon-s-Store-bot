@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
-import config as C
 
 
 class DBError(Exception):
@@ -276,8 +275,7 @@ class DB:
         """Users never asked about the community group yet (oldest first). new=True: created at/after `since`, else before."""
         params = {"select": "tg_id,first_name,username,created_at", "is_banned": "eq.false", "tg_id": "gt.0", "join_nudged_at": "is.null",
                   "order": "created_at.asc", "limit": limit}
-        if C.VERIFIED_INVITES:
-            params["or"] = "(invite_owner.is.null,captcha_ok.is.true)"
+        params["or"] = "(invite_owner.is.null,captcha_ok.is.true)"
         if since:
             params["created_at"] = f"{'gte' if new else 'lt'}.{since}"
         return await self._req("GET", "/users", params=params)
@@ -332,21 +330,6 @@ class DB:
                 "offset": offset,
             },
         )
-
-    # ---------- referrals ----------
-    async def set_referrer(self, tg_id, referrer_id):
-        await self._req(
-            "PATCH", "/users",
-            params={"tg_id": f"eq.{tg_id}", "referred_by": "is.null"},
-            body={"referred_by": referrer_id},
-        )
-
-    async def add_referral(self, tg_id, amount: Decimal):
-        return _dec(await self._req("POST", "/rpc/add_referral", body={"p_tg_id": tg_id, "p_amount": amount}))
-
-    async def referral_count(self, tg_id) -> int:
-        rows = await self._req("GET", "/users", params={"referred_by": f"eq.{tg_id}", "select": "tg_id", "limit": 100000})
-        return len(rows)
 
     # ---------- deposits ----------
     async def create_deposit(self, row: dict):

@@ -1054,15 +1054,6 @@ async def _buy_locked(me, key, qty, idem, quoted):
 
     _bestsellers.invalidate()
     charged = Decimal(str(finished["order"]["charged"]))
-    ref_id = None if C.VERIFIED_INVITES else user.get("referred_by")
-    if ref_id:
-        com = ((charged - cost) * C.REFERRAL_PERCENT / 100).quantize(SIX, rounding=ROUND_DOWN)
-        if com > 0:
-            with suppress(Exception):
-                await ctx.db.add_referral(ref_id, com)
-                await ctx.bot.send_message(
-                    ref_id, f"Referral bonus: +${com.normalize():f} added to your wallet."
-                )
     name = user.get("first_name") or user.get("username") or "User"
     ctx.spawn(ctx.feed_purchase(name, p, qty, charged))
     if uid > 0:

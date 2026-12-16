@@ -76,7 +76,7 @@ def setup(app, db, verify_webapp, next_step):
         except (KeyError, ValueError, TypeError, IndexError):
             return web.json_response({"error": "Reopen verification from Telegram."}, status=403)
         uid = user["id"]
-        if not C.VERIFIED_INVITES or C.MAINTENANCE:
+        if C.MAINTENANCE:
             return web.json_response({"error": "Verification paused. Return to the store."})
         now = datetime.now(timezone.utc)
         params = {"tg_id": f"eq.{uid}", "invite_owner": "not.is.null", "verified_at": "is.null",

@@ -97,17 +97,6 @@ create table if not exists public.product_markups (
 alter table public.deposits        enable row level security;
 alter table public.product_markups enable row level security;
 
-create or replace function public.add_referral(p_tg_id bigint, p_amount numeric)
-returns numeric language plpgsql security definer set search_path = public as $$
-declare nb numeric;
-begin
-  update users set balance = balance + p_amount, referral_earned = referral_earned + p_amount
-   where tg_id = p_tg_id returning balance into nb;
-  if nb is null then raise exception 'user_not_found'; end if;
-  return nb;
-end $$;
-revoke all on function public.add_referral(bigint, numeric) from public, anon, authenticated;
-
 create or replace function public.bot_stats() returns json
 language sql security definer set search_path = public as $$
   select json_build_object(

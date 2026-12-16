@@ -51,8 +51,6 @@ services:
         value: "5"
       - key: MAX_DEPOSIT
         value: "500"
-      - key: REFERRAL_PERCENT
-        value: "10"
       - key: UPI_ID
         sync: false
       - key: UPI_PAYEE_NAME

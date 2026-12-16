@@ -44,9 +44,8 @@ CCPAYMENT_USE_NOTIFY_URL = os.getenv("CCPAYMENT_USE_NOTIFY_URL", "0").strip() in
 DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Kolkata").strip() or "UTC"
 MIN_DEPOSIT = Decimal(os.getenv("MIN_DEPOSIT", "5"))
 MAX_DEPOSIT = Decimal(os.getenv("MAX_DEPOSIT", "500"))
-VERIFIED_INVITES = False
+INVITE_PRESETS = (("0.01", "0.02"), ("0.05", "0.10"))
 INVITE_REWARD = Decimal("0.02")
-REFERRAL_PERCENT = Decimal(os.getenv("REFERRAL_PERCENT", "10"))  # % of YOUR PROFIT per referred purchase
 
 # Binance Pay (personal account + READ-ONLY API key; auto-verified by unique amount)
 BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "").strip()
@@ -104,9 +103,7 @@ RUNTIME = {
     "BOT_NAME": ("str", "Bot name", "Shown in the welcome message"),
     "SUPPORT_USERNAME": ("str", "Support username", "Without @"),
     "MARKUP_PERCENT": ("dec", "Default markup %", "On top of the supplier price"),
-    "VERIFIED_INVITES": ("flag", "Verified invites", "On: CAPTCHA + required chats. Off: classic purchase commission."),
-    "INVITE_REWARD": ("dec", "Invite credit (USDT)", "Shopping credit per verified invite, set at signup"),
-    "REFERRAL_PERCENT": ("dec", "Referral % of profit", "Paid to the referrer on every purchase"),
+    "INVITE_REWARD": ("dec", "Referral bonus (USDT)", "Shopping credit per verified invite, set at signup"),
     "MIN_DEPOSIT": ("dec", "Min crypto deposit ($)", "CCPayment"),
     "MAX_DEPOSIT": ("dec", "Max crypto deposit ($)", "CCPayment"),
     "MIN_DEPOSIT_BINANCE": ("dec", "Min Binance Pay deposit ($)", "Shown to users in Add Funds → Binance Pay"),

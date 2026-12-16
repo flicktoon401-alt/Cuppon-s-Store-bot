@@ -39,7 +39,7 @@ See **CCPAYMENT_SETUP.md** for the full step-by-step guide.
 Add Funds order: **UPI (INR) -> CCPayment · USDT**.
 
 ### Referral
-See [Verified invites setup](V62.md) before upgrading. Both modes share a private invite code. Classic mode pays a percentage of profit on referred purchases.
+See [Verified invites setup](V62.md) before upgrading. Verified invites earn USDT shopping credit. Set the amount under Admin → Referral bonus.
 
 ### Per-product markup
 `/setmarkup gemini_link 35` · `/delmarkup gemini_link` · `/markups`
@@ -144,7 +144,7 @@ Home, Shop, Product, Order review, Wallet, Add funds, Orders, Refer & Earn, Main
 A typo in a placeholder never breaks a screen; invalid HTML is rejected before saving.
 
 ### Settings (Admin → Settings) — no redeploy
-Bot name, support username, default markup %, referral %, deposit limits, manual-deposit text, confetti effects, **Maintenance mode**.
+Bot name, support username, default markup %, referral bonus (USDT), deposit limits, manual-deposit text, confetti effects, **Maintenance mode**.
 
 ### Promo codes (Admin → Promo codes)
 Create `CODE ₹AMOUNT USES [DAYS]` (or `RANDOM`). Users redeem in **Wallet → Redeem code** — once per user, atomic in the database, wrong-code attempts are rate-limited.
@@ -181,7 +181,7 @@ No schema change needed. If you ran the previous test version's `schema.sql`, th
 - **Every button is controllable** (Admin → Customize bot → screen → *Buttons*): **Rename · Hide / Show · Icon on/off · Reset this button**. Buttons that would break the flow (Buy Vouchers, Buy/Confirm, Add Funds, Back, Home, Cancel, Admin) cannot be hidden, only renamed.
 - **Web admin → Customize screens** has the same controls: label, *Show* checkbox, *Icon* checkbox per button.
 - **Preview now shows the real buttons** (with sample data), hidden buttons are skipped.
-- **More screens are editable now**: UPI payment QR caption + loading/error, referral notice, stock-changed / product-unavailable notices, Back/Home labels (screen *Navigation*).
+- **More screens are editable now**: UPI payment QR caption + loading/error, stock-changed / product-unavailable notices, Back/Home labels (screen *Navigation*).
 - **Customize bot → Reset everything to default** brings back the new default design in one tap (use this once after deploying, because old saved texts override new defaults).
 - Animated emoji: set slots in Admin → Emoji theme as before; `{e_shop}`, `{e_wallet}` … work in any text.
 
@@ -192,7 +192,7 @@ No schema change needed. If you ran the previous test version's `schema.sql`, th
   - send an **emoji pack link** (`t.me/addemoji/...`): the pack is added as a new tab (saved, survives restarts).
 - **Send emojis (bulk):** one message with many premium emoji fills the slots in the listed order (Shop, Wallet, Orders ...).
 - The slots screen now shows the current emoji of every slot.
-- **More messages are editable** (Admin → Customize bot): order receipt, order failed / verifying / error, insufficient balance, search (prompt / results / none), store unavailable, referral bonus, wallet credited, payment received / cancelled / QR expired, custom amount. Each has text + button rename / hide / icon.
+- **More messages are editable** (Admin → Customize bot): order receipt, order failed / verifying / error, insufficient balance, search (prompt / results / none), store unavailable, wallet credited, payment received / cancelled / QR expired, custom amount. Each has text + button rename / hide / icon.
 - **Admin pages restyled**: Admin panel, Dashboard, User card, Promo codes, Logos, Supplier. Clean text buttons, grouped `<blockquote>` details, English only.
 - Run **Customize bot → Reset everything to default** once after deploying so the new defaults replace old saved texts.
 

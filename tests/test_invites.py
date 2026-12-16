@@ -37,7 +37,6 @@ class InviteTests(AioHTTPTestCase):
             self.assertEqual(response.status,403)
         self.db._req.assert_not_awaited()
 
-    @patch.object(main.C, "VERIFIED_INVITES", True)
     async def test_challenge(self):
         raw = self.signed()
         self.db._req.return_value = [{"tg_id":123}]
@@ -65,23 +64,53 @@ class InviteTests(AioHTTPTestCase):
             with self.assertRaises(TimeoutError):
                 await main.fj_missing(AsyncMock(),42,strict=True)
 
-    async def test_mode(self):
+    async def test_verified_only(self):
         cb = AsyncMock()
         cb.from_user.id = 123456789
         cb.bot.me.return_value = SimpleNamespace(username="store")
         user = {"invite_code":"c"+"b"*32,"bonus_credit":0,"referral_earned":0}
         with patch.object(main,"db",self.db), patch.object(main,"show",AsyncMock()) as show, patch.object(main,"invites_ready",return_value=True):
-            self.db.referral_count.return_value=0
             self.db._req.return_value={"verified":1,"pending":1,"earned":1}
-            for mode in (True,False):
-                with patch.object(main.C,"VERIFIED_INVITES",mode):
-                    await main.cb_ref(cb,user)
-                    text=show.call_args.args[1]
-                    self.assertIn(user["invite_code"],text)
-                    self.assertNotIn(str(cb.from_user.id),text)
-                    self.assertEqual("CAPTCHA" in text,mode)
+            await main.cb_ref(cb,user)
+            text=show.call_args.args[1]
+            self.assertIn(user["invite_code"],text)
+            self.assertNotIn(str(cb.from_user.id),text)
+            self.assertIn("CAPTCHA",text)
+            self.assertIn("USDT",text)
+            self.assertNotIn("₹",text)
+            self.assertNotIn("REFERRAL_PERCENT",main.C.RUNTIME)
+            self.assertNotIn("VERIFIED_INVITES",main.C.RUNTIME)
 
-    @patch.object(main.C,"VERIFIED_INVITES",True)
+    async def test_admin_rewards(self):
+        cb, state = AsyncMock(), AsyncMock()
+        cb.from_user.id = 42
+        with patch.object(main, "is_admin", return_value=True), patch.object(main,"show",AsyncMock()) as show, patch.object(main,"set_runtime",AsyncMock()) as save:
+            cb.data = "refadm:edit"
+            await main.referral_admin(cb,state)
+            labels=[b.text for row in show.call_args.args[2].inline_keyboard for b in row]
+            self.assertIn("0.05 USDT", labels)
+            cb.data = "refadm:pick:0.05"
+            await main.referral_admin(cb,state)
+            save.assert_not_awaited()
+            cb.data = "refadm:save:0.05"
+            await main.referral_admin(cb,state)
+            save.assert_awaited_once_with("INVITE_REWARD","0.05","bot:42")
+            state.get_data.return_value={"key":"INVITE_REWARD"}
+            cb.text="0.000001"
+            with patch.object(main,"answer_in",AsyncMock()):
+                await main.msg_set_value(cb,state)
+            save.assert_awaited_with("INVITE_REWARD","0.000001","bot:42")
+            self.assertEqual(main.credit_usdt("0.000001"),"0.000001 USDT")
+            for bad in ("0","-1","0.0000001","NaN","Infinity"):
+                self.assertFalse(main.C.valid_reward(bad))
+
+    async def test_non_admin(self):
+        cb=AsyncMock()
+        cb.data="refadm:save:0.10"
+        with patch.object(main,"is_admin",return_value=False), patch.object(main,"set_runtime",AsyncMock()) as save:
+            await main.referral_admin(cb,AsyncMock())
+            save.assert_not_awaited()
+
     @patch.object(main.C,"BASE_URL","https://example.invalid")
     async def test_first_visit(self):
         bot = AsyncMock()

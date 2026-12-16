@@ -42,7 +42,7 @@ import theme as T
 import webadmin
 from cupponhub import delivery, uncertain, APIError, APIUncertain, CupponAPI
 from db import DB, DBError, SEGMENT_LABELS
-from fmt import inr_only, RATE, both, inr, money, rs, usdt
+from fmt import credit_usdt, inr_only, RATE, both, inr, money, rs, usdt
 from binancepay import BinancePay, BinancePayError
 from ccpay import CCPay, CCPayError
 from ccpay import verify_webhook as cc_verify_webhook
@@ -455,7 +455,7 @@ class UserMW(BaseMiddleware):
         if u and not u.is_bot:
             try:
                 text = (event.text or "") if isinstance(event, Message) else ""
-                if text.startswith("/start ref_") and C.VERIFIED_INVITES and not is_admin(u.id):
+                if text.startswith("/start ref_") and not is_admin(u.id):
                     if not invites_ready() or C.INVITE_REWARD < Decimal("0.000001"):
                         await event.answer("Invite verification is temporarily unavailable. Please try again later.")
                         return
@@ -493,10 +493,8 @@ class UserMW(BaseMiddleware):
             lg = row.get("lang") or USER_LANG.get(u.id) or "en"
             S.LANG.set(lg if lg in TR_ALL else "en")
             ALERTS_OFF[u.id] = bool(row.get("alerts_off"))
-            if C.VERIFIED_INVITES and row.get("invite_owner") and not row.get("verified_at") and not is_admin(u.id):
+            if row.get("invite_owner") and not row.get("verified_at") and not is_admin(u.id):
                 return await invite_gate(event, u, row)
-            if not C.VERIFIED_INVITES and text.startswith("/start ref_"):
-                await try_referral(event.bot, row, text.removeprefix("/start ref_").strip())
             if C.FORCE_JOIN and not is_admin(u.id) and not (isinstance(event, CallbackQuery) and event.data == "joinchk"):
                 if await force_join_gate(event, u, row):
                     return
@@ -530,39 +528,12 @@ def home_view(user: dict, tg_user):
     rows = [
         shopping,
         [sb("home", "wallet", "wallet"), sb("home", "orders", "ord:0")],
-        [btn("Invite & Earn", "ref", icon="refer") if C.VERIFIED_INVITES else sb("home", "refer", "ref"), ssupport("home", "support")],
+        [btn(f"Invite & Earn · {credit_usdt(C.INVITE_REWARD)}", "ref", icon="refer"), ssupport("home", "support")],
     ]
     rows.append([sb("home", "language", "lang")] + ([sb("home", "api", "apiu")] if RA.enabled() else []))
     if is_admin(tg_user.id):
         rows.append([sb("home", "admin", "adm")])
     return text, kb(*rows)
-
-
-async def try_referral(bot: Bot, user: dict, code: str):
-    try:
-        if C.VERIFIED_INVITES or user.get("invite_owner"):
-            return
-        if invites.CODE.fullmatch(code):
-            sources = await db._req("GET", "/users", params={"invite_code": "eq."+code, "select": "tg_id"})
-            if not sources:
-                return
-            referrer_id = sources[0]["tg_id"]
-        elif re.fullmatch(r"[0-9]{1,18}", code):
-            referrer_id = int(code)  # legacy links only
-        else:
-            return
-        if user.get("referred_by") or referrer_id == user["tg_id"]:
-            return
-        created = datetime.fromisoformat(str(user["created_at"]).replace("Z", "+00:00"))
-        if (datetime.now(timezone.utc) - created).total_seconds() > 120:
-            return  # only brand-new users can be referred
-        if not await db.get_user(referrer_id):
-            return
-        await db.set_referrer(user["tg_id"], referrer_id)
-        user["referred_by"] = referrer_id
-        await bot.send_message(referrer_id, S.render("referral_notice", C.BOT_NAME))
-    except Exception:
-        log.exception("referral failed")
 
 
 _bg: set = set()
@@ -724,18 +695,11 @@ async def cb_wallet(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     await state.clear()
     await cb.answer()
     bal = Decimal(str(dbuser["balance"]))
-    text = S.render("wallet", C.BOT_NAME, balance=both(bal, up=False), usdt=usdt(bal),
-                    inr="₹" + inr((bal * RATE["inr"]).quantize(Decimal("0.01"), rounding=ROUND_DOWN)),
-                    referral=usdt(Decimal(str(dbuser.get("referral_earned") or 0))), spent=both(dbuser["total_spent"]),
-                    rate=f"1 USDT = ₹{RATE['inr'].normalize():f}", id=cb.from_user.id)
-    credit = both(dbuser.get("bonus_credit", 0), up=False)
-    if C.VERIFIED_INVITES:
-        text = (f"<b>My Wallet</b>\n\nAvailable balance   <b>{both(bal, up=False)}</b>\n"
+    credit = credit_usdt(dbuser.get("bonus_credit", 0))
+    text = (f"<b>My Wallet</b>\n\nAvailable balance   <b>{both(bal, up=False)}</b>\n"
                 f"Shopping credit   <b>{credit}</b>\n\n"
                 "Invite credit applies automatically after successful checkout. Keep the full order amount available. "
                 "Credit covers up to 5% of eligible orders and cannot be transferred or withdrawn.")
-    elif dbuser.get("bonus_credit"):
-        text += f"\n\nShopping credit   <b>{credit}</b> · Auto-applied on eligible orders"
     await show(cb, text, kb(
         [sb("wallet", "add", "dep", "success")],
         [sb("wallet", "orders", "ord:0", "primary")],
@@ -1346,23 +1310,13 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
         new_bal = Decimal(str(settled["balance"]))
 
         charged = Decimal(str(settled["order"]["charged"]))
-        ref_id = None if C.VERIFIED_INVITES else dbuser.get("referred_by")
-        if ref_id and new_bal is not None:
-            commission = ((charged - cost) * C.REFERRAL_PERCENT / 100).quantize(SIX, rounding=ROUND_DOWN)
-            if commission > 0:
-                try:
-                    await db.add_referral(ref_id, commission)
-                    await send_fx(cb.bot, ref_id, S.render("referral_bonus", C.BOT_NAME, amount=both(commission, up=False)), FX_HEART)
-                except Exception:
-                    log.exception("referral commission failed")
-
         with suppress(Exception):
             await db.clear_pending(uid)
         track(uid, "order_completed", product_key=key, amount=charged, meta={"qty": qty, "order_id": order_id})
         summary = tidy(S.render("order_complete", C.BOT_NAME, brand=brand_tag(p), name=esc(nice(p["name"])), qty=qty, paid=both(charged),
                                 balance=(rs(new_bal, up=False) if new_bal is not None else "—"), order_id=order_id))
         if settled["order"].get("bonus_used"):
-            summary += "\n✓ Shopping credit applied   <b>" + both(settled["order"]["bonus_used"], up=False) + "</b>"
+            summary += "\n✓ Shopping credit applied   <b>" + credit_usdt(settled["order"]["bonus_used"]) + "</b>"
         await show(
             cb,
             summary,
@@ -1465,31 +1419,25 @@ async def cb_ref(cb: CallbackQuery, dbuser: dict):
     await cb.answer()
     me = await cb.bot.me()
     code = dbuser.get("invite_code")
-    if not code or (C.VERIFIED_INVITES and not invites_ready()):
+    if not code or not invites_ready():
         return await show(cb, "Invitations are temporarily unavailable.", kb(nav()))
     link = f"https://t.me/{me.username}?start=ref_{code}"
-    if C.VERIFIED_INVITES:
-        stats = await db._req("POST", "/rpc/invite_stats", body={"p_owner": cb.from_user.id})
-        text = (f"<b>✦  Invite &amp; Earn   ·   {esc(C.BOT_NAME)}</b>\n\n"
-                f"Earn <b>{both(C.INVITE_REWARD, up=False)}</b> in shopping credit per verified friend.\n\n"
-                f"<blockquote>Verified friends   <b>{stats['verified']}</b>\n"
-                f"Pending   <b>{stats['pending']}</b>\n"
-                f"Lifetime credit   <b>{both(stats['earned'], up=False)}</b>\n"
-                f"Available   <b>{both(dbuser['bonus_credit'], up=False)}</b></blockquote>\n\n"
-                "<b>How it works</b>\n01   Share your personal link with a new user.\n"
-                "02   They solve a CAPTCHA in Telegram and join all required chats.\n"
-                "03   Once they confirm, your credit arrives automatically.\n\n"
-                "<i>Up to 5% off eligible orders, limited by margin. Full balance required at checkout. "
-                "No transfers or withdrawals.</i>\n\n"
-                f"<b>Your invite link</b>\n<code>{link}</code>")
-        share = f"https://t.me/share/url?url={link}&text=Join%20our%20store%20with%20my%20invite"
-        return await show(cb, text, kb([btn("Share invite", url=share, style="primary")],
-                         [btn("Copy link", copy=link), btn("My wallet", "wallet")], nav()))
-    cnt = await db.referral_count(cb.from_user.id)
-    text = S.render("refer", C.BOT_NAME, percent=f"{C.REFERRAL_PERCENT.normalize():f}", invited=cnt,
-                    earned=both(dbuser["referral_earned"], up=False), link=link)
-    share = f"https://t.me/share/url?url={link}&text=Premium%20digital%20products%20with%20instant%20delivery"
-    await show(cb, text, kb([sb("refer", "share", url=share, style="primary")], [sb("refer", "copy", copy=link)], nav()), S.photo("refer"))
+    stats = await db._req("POST", "/rpc/invite_stats", body={"p_owner": cb.from_user.id})
+    text = (f"<b>✦  Invite &amp; Earn   ·   {esc(C.BOT_NAME)}</b>\n\n"
+            f"Earn <b>{credit_usdt(C.INVITE_REWARD)}</b> in shopping credit per verified friend.\n\n"
+            f"<blockquote>Verified friends   <b>{stats['verified']}</b>\n"
+            f"Pending   <b>{stats['pending']}</b>\n"
+            f"Lifetime credit   <b>{credit_usdt(stats['earned'])}</b>\n"
+            f"Available   <b>{credit_usdt(dbuser['bonus_credit'])}</b></blockquote>\n\n"
+            "<b>How it works</b>\n01   Share your personal link with a new user.\n"
+            "02   They solve a CAPTCHA in Telegram and join all required chats.\n"
+            "03   Once they confirm, your credit arrives automatically.\n\n"
+            "<i>Up to 5% off eligible orders, limited by margin. Full balance required at checkout. "
+            "No transfers or withdrawals.</i>\n\n"
+            f"<b>Your invite link</b>\n<code>{link}</code>")
+    share = f"https://t.me/share/url?url={link}&text=Join%20our%20store%20with%20my%20invite"
+    return await show(cb, text, kb([btn("Share invite", url=share, style="primary")],
+                     [btn("Copy link", copy=link), btn("My wallet", "wallet")], nav()))
 
 
 # ───────────────────────── 11. add funds ─────────────────────────
@@ -2665,6 +2613,7 @@ async def admin_view():
         [n("Promo codes", "adm_pr"), n("Broadcast", "adm_bc")],
         [n("Exchange rate", "adm_rate"), n("Emoji theme", "adm_theme")],
         [n("Group feed", "adm_feed"), n("Deposit offer", "adm_offer")],
+        [n(f"Referral bonus · {credit_usdt(C.INVITE_REWARD)}", "refadm:home", "primary")],
         [n("Deposit bonus", "adm_bonus"), n(f"Force join: {'On' if C.FORCE_JOIN else 'Off'}", "adm_fj", "success" if C.FORCE_JOIN else None)],
         [n("Logos", "adm_logos"), n("Categories", "adm_cats")],
         [n("My products · Stock", "inv:list:0", "primary")],
@@ -2703,7 +2652,7 @@ async def cb_adm_stats(cb: CallbackQuery):
         f"<blockquote>Revenue  <b>${money(s_['revenue'])}</b>\n"
         f"Profit  <b>${money(profit)}</b>\n"
         f"Supplier cost  ${money(s_['cost'])}\n"
-        f"Referral payouts  ${money(s_['referrals'])}</blockquote>\n"
+        f"Referral bonus per invite  {credit_usdt(C.INVITE_REWARD)}</blockquote>\n"
         f"<blockquote>Wallet balances  ${money(s_['balances'])}\n"
         f"Total deposits  ${money(s_['deposits'])}</blockquote>"
     )
@@ -2786,7 +2735,7 @@ def user_card(u: dict):
         f"Status  <b>{'Banned' if u['is_banned'] else 'Active'}</b></blockquote>\n"
         f"<blockquote>Balance  <b>${money(u['balance'])}</b>\n"
         f"Total spent  ${money(u['total_spent'])}\n"
-        f"Referral earned  ${money(u.get('referral_earned', 0))}</blockquote>"
+        f"Referral credit  {credit_usdt(u.get('bonus_credit', 0))}</blockquote>"
     )
     i = u["tg_id"]
     k = kb(
@@ -4713,8 +4662,6 @@ async def invite_gate(event, u, row):
         if missing:
             return await bot.send_message(u.id, "<b>One last step</b>\nJoin the remaining chats and check again.",
                                           reply_markup=fj_markup(missing))
-        if not C.VERIFIED_INVITES:
-            return await bot.send_message(u.id, "Verification paused. Tap /start to continue.")
         owner = row["invite_owner"]
         reward = await db._req("POST", "/rpc/verify_invite", body={"p_uid": u.id, "p_owner": owner})
     except Exception:
@@ -4725,7 +4672,7 @@ async def invite_gate(event, u, row):
     spawn(db.mark_join(u.id))
     if reward:
         with suppress(Exception):
-            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{both(reward, up=False)}</b> shopping credit"
+            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{credit_usdt(reward)}</b> shopping credit"
                                    "\nYour reward applies automatically to eligible purchases.",
                                    reply_markup=kb([btn("View rewards", "ref")]))
     if not reward:
@@ -5560,6 +5507,49 @@ async def cb_cz_reset(cb: CallbackQuery):
 RT: dict = {}  # runtime overrides persisted in settings "runtime"
 
 
+def referral_panel():
+    status = "Ready" if invites_ready() else "Setup needed · check HTTPS and required chats"
+    text = (f"<b>Referral rewards</b>\n\n"
+            f"<blockquote>Bonus per verified invite\n<b>{credit_usdt(C.INVITE_REWARD)}</b></blockquote>\n\n"
+            f"Verification   <b>{status}</b>\nMini App CAPTCHA → Required chats → Credit\n\n"
+            "New amounts apply to new signups. Pending invites keep their original bonus.\n\n"
+            "<b>Checkout limits</b>\nUp to 5% of the order and 20% of gross profit.")
+    return text, kb([btn("Change bonus", "refadm:edit", "primary", icon="none")],
+                    [btn("Required chats", "adm_fj"), btn("View invite page", "ref")],
+                    [btn("Back to admin", "adm")])
+
+
+@router.callback_query(F.data.startswith("refadm:"))
+async def referral_admin(cb: CallbackQuery, state: FSMContext):
+    if not await _guard(cb):
+        return
+    action = cb.data.split(":", 1)[1]
+    await state.clear()
+    await cb.answer()
+    if action == "edit":
+        rows = [[btn(f"{v} USDT", "refadm:pick:"+v, icon="none") for v in pair]
+                for pair in C.INVITE_PRESETS]
+        return await show(cb, f"<b>Choose a referral bonus</b>\n\nCurrent   {credit_usdt(C.INVITE_REWARD)}\n"
+                          "Select a preset or enter a custom USDT amount.",
+                          kb(*rows, [btn("Custom amount", "refadm:custom", "primary")],
+                             [btn("Back", "refadm:home")]))
+    if action == "custom":
+        return await ask(cb, state, SetState.value,
+                         "<b>Custom referral bonus</b>\nSend a positive USDT amount with up to six decimals, e.g. <code>0.025</code>.",
+                         "refadm:home", key="INVITE_REWARD")
+    if action.startswith(("pick:", "save:")):
+        step, amount = action.split(":", 1)
+        if not any(amount in pair for pair in C.INVITE_PRESETS):
+            return await show(cb, *referral_panel())
+        if step == "pick":
+            return await show(cb, f"<b>Confirm bonus</b>\n\n{credit_usdt(C.INVITE_REWARD)} → <b>{amount} USDT</b>\n"
+                              "Applies to new signups only.",
+                              kb([btn("Save bonus", "refadm:save:"+amount, "success")],
+                                 [btn("Cancel", "refadm:edit")]))
+        await set_runtime("INVITE_REWARD", amount, f"bot:{cb.from_user.id}")
+    await show(cb, *referral_panel())
+
+
 async def set_runtime(key: str, value, actor: str = "bot"):
     RT[key] = value
     C.apply_runtime({key: value})
@@ -5597,8 +5587,6 @@ async def cb_set_flag(cb: CallbackQuery):
     key = cb.data[4:]
     if key not in C.RUNTIME or C.RUNTIME[key][0] != "flag":
         return await cb.answer()
-    if key == "VERIFIED_INVITES" and not C.VERIFIED_INVITES and not invites_ready():
-        return await cb.answer("Set an HTTPS webhook URL and at least one required chat first.", show_alert=True)
     await set_runtime(key, "0" if getattr(C, key) else "1", f"bot:{cb.from_user.id}")
     await cb.answer(f"{C.RUNTIME[key][1]}: {'On' if getattr(C, key) else 'Off'}")
     t, k = _settings_view()
@@ -5632,7 +5620,7 @@ async def msg_set_value(m: Message, state: FSMContext):
     elif not val:
         return await retry_prompt(m, state, "Value can't be empty.")
     await set_runtime(key, val, f"bot:{m.from_user.id}")
-    tt, k = _settings_view()
+    tt, k = referral_panel() if key == "INVITE_REWARD" else _settings_view()
     await answer_in(m, state, f"{E('success')} <b>Saved</b>\n\n{tt}", k)
 
 
@@ -5909,7 +5897,7 @@ def main():
         RA.setup(app, db=db, supplier=api, get_products=get_products, markup=markup, qty_limit=qty_limit, item_text=_item_text,
                  notify_admins=notify_admins, is_admin=is_admin, bot=bot, feed_purchase=feed.purchase)
     if C.ADMIN_WEB_PASSWORD:
-        webadmin.setup(app, SimpleNamespace(db=db, bot=bot, get_products=get_products, MARKUPS=MARKUPS, markup=markup, set_runtime=set_runtime, E=E, group_targets=admin_group_targets, invites_ready=invites_ready))
+        webadmin.setup(app, SimpleNamespace(db=db, bot=bot, get_products=get_products, MARKUPS=MARKUPS, markup=markup, set_runtime=set_runtime, E=E, group_targets=admin_group_targets))
     else:
         log.info("Web admin disabled (set ADMIN_WEB_PASSWORD to enable)")
     if upi_enabled():

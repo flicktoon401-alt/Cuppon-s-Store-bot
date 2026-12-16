@@ -23,7 +23,7 @@ import config as C
 import stock
 import screens as S
 from db import SEGMENT_LABELS
-from fmt import RATE, both, inr_only, money, rs, usdt
+from fmt import credit_usdt, RATE, both, inr_only, money, rs, usdt
 
 log = logging.getLogger("webadmin")
 SIX = Decimal("0.000001")
@@ -426,7 +426,7 @@ async def r_dashboard(x):
     side = (f'<div class="panel"><div class="ph-in"><div><h2>Money in the system</h2><p>Live totals</p></div></div>'
             f'<div class="stat"><div class="ic">{ic("deposits")}</div><div class="t"><b>Wallet liabilities</b><span>{e(inr_only(st["balances"], up=False))}</span><small class="mu"> {e(usdt(st["balances"]))}</small></div></div>'
             f'<div class="stat"><div class="ic">{ic("coins")}</div><div class="t"><b>Total deposits</b><span>{e(inr_only(st["deposits"]))}</span><small class="mu"> {e(usdt(st["deposits"]))}</small></div></div>'
-            f'<div class="stat"><div class="ic">{ic("users")}</div><div class="t"><b>Referral payouts</b><span>{e(inr_only(st["referrals"]))}</span><small class="mu"> {e(usdt(st["referrals"]))}</small></div></div>'
+            f'<div class="stat"><div class="ic">{ic("users")}</div><div class="t"><b>Referral bonus per invite</b><span>{e(credit_usdt(C.INVITE_REWARD))}</span></div></div>'
             f'{review_row}</div>')
     chart = (f'<div class="panel"><div class="ph-in"><div><h2>Sales trend</h2><p>Last 14 days (UTC), in rupees</p></div>'
              f'<div class="legend"><span><i style="background:var(--ac)"></i>Revenue</span><span><i style="background:var(--gr)"></i>Profit</span></div></div>{trend_chart(series)}</div>')
@@ -457,7 +457,7 @@ async def r_user(x, uid: int):
     if not u:
         return head("User not found", f'<a href="{x.p}/users">‹ Back to users</a>')
     orders = await x.db.list_orders(uid, 10, 0)
-    refs = await x.db.referral_count(uid)
+    refs = await x.db._req("POST", "/rpc/invite_stats", body={"p_owner": uid})
     orows = [[f'<a href="{x.p}/orders?q={e(o["order_id"])}"><code>{e(o["order_id"])}</code></a>', e(o["product_name"]), o["quantity"], status_pill(o["status"]),
               rs(o["charged"] if o["charged"] is not None else (o["held"] or 0)), when(o["created_at"])] for o in orders]
     ban = (f'<form method="post" action="{x.p}/users/{uid}/ban" style="margin:0" onsubmit="return confirm(\'{"Unban" if u["is_banned"] else "Ban"} this user?\')">{hidden(x.csrf, ban="0" if u["is_banned"] else "1")}'
@@ -487,7 +487,7 @@ async def r_user(x, uid: int):
     hist = f'<h2>Wallet adjustments</h2>{table(["When", "Type", "Amount and reason", "By"], hrows, "No manual adjustments yet")}'
     cards = (f'<div class="grid">{kpi("Wallet balance", inr_only(u["balance"], up=False), e(usdt(u["balance"])) + " available to spend", "deposits")}'
              f'{kpi("Total spent", inr_only(u["total_spent"]), e(usdt(u["total_spent"])) + " lifetime purchases", "cart")}'
-             f'{kpi("Referrals", refs, "earned " + e(inr_only(u["referral_earned"], up=False)), "users")}'
+             f'{kpi("Verified invites", refs["verified"], "earned " + e(credit_usdt(refs["earned"])), "users")}'
              f'{kpi("Joined", str(u["created_at"] or "")[:10] or "—", "last seen " + when(u["last_seen"]), "check")}</div>')
     badge = '<span class="pill bad">Banned</span>' if u["is_banned"] else '<span class="pill ok">Active</span>'
     name = e(u["first_name"] or u["tg_id"])
@@ -696,6 +696,10 @@ async def r_settings(x):
             inp = f'<select name="{k}"><option value="1"{" selected" if v[k] else ""}>On</option><option value="0"{"" if v[k] else " selected"}>Off</option></select>'
         else:
             inp = f'<input name="{k}" value="{e(v[k])}" style="width:100%;min-width:260px">'
+        if k == "INVITE_REWARD":
+            inp += '<div class="row">' + "".join(
+                f'<button class="btn g s" type="button" onclick="this.form.elements.INVITE_REWARD.value=&quot;{v}&quot;">{v} USDT</button>'
+                for pair in C.INVITE_PRESETS for v in pair) + '</div>'
         rows += f'<tr><td><b>{e(label)}</b><div class="mu" style="white-space:normal;font-size:12.5px">{e(hint)}</div></td><td style="min-width:300px">{inp}</td></tr>'
     return (head("Settings", "Changes apply instantly. No redeploy needed.") + f'<form method="post" action="{x.p}/settings">{hidden(x.csrf)}'
             f'<div class="tw form-table"><table><tbody>{rows}</tbody></table></div><div class="row"><button class="btn">Save settings</button></div></form>')
@@ -866,8 +870,6 @@ async def act_settings(x, form: dict):
         val = str(form[k]).strip()
         if k == "INVITE_REWARD" and not C.valid_reward(val):
             return "Use a positive USDT amount with up to six decimals.", False
-        if k == "VERIFIED_INVITES" and val in ("1","true","True") and not x.invites_ready():
-            return "Set the HTTPS webhook URL and at least one required chat first.", False
         if t == "dec" and parse_dec(val) is None:
             return f"“{label}” must be a number.", False
         if t == "str" and not val and k not in ("SUPPORT_USERNAME", "DEPOSIT_INFO"):

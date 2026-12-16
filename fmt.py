@@ -33,3 +33,9 @@ def both(usd, up: bool = True) -> str:
 
 
 rs = both  # every price/balance shown to users is now USDT-first with the INR conversion after it
+
+
+def credit_usdt(value):
+    """Preserve all six credit decimals, with at least two visible."""
+    whole, fraction = format(Decimal(str(value)), ".6f").split(".")
+    return f"{whole}.{fraction.rstrip('0').ljust(2, '0')} USDT"

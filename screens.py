@@ -255,7 +255,7 @@ REG: dict[str, dict] = {
             "<b>UPI</b> top-ups are converted once, at this rate. "
             "<b>Binance Pay</b>: send the exact USDT amount shown and it is verified automatically, then credited in full. "
             "<b>CC Payment</b>: pay on the secure checkout page, it is verified by our server. "
-            "Referral rewards are added to your balance automatically when people you invite buy.\n\n"
+            "Verified invite credit applies automatically to eligible orders.\n\n"
             "<i>This is closed-loop shopping credit: no transfer or withdrawal.</i>"
         ),
         "buttons": {"add": ("Add Funds", "Add funds button"), "orders": ("Order History", "Orders button"),
@@ -333,22 +333,6 @@ REG: dict[str, dict] = {
         ),
         "buttons": {"items": ("View Items", "Re-send items button"), "support": ("Contact Support", "Support button")},
     },
-    "refer": {
-        "title": "Refer & Earn", "group": "Refer",
-        "vars": {"percent": "referral % of profit", "invited": "friends invited", "earned": "total earned", "link": "invite link"},
-        "text": (
-            "{e_refer} <b>Refer &amp; Earn</b>\n"
-            "Earn <b>{percent}% of our profit</b> on every purchase made by friends you invite.\n\n"
-            "<blockquote>Friends invited  <b>{invited}</b>\n"
-            "Total earned  <b>{earned}</b></blockquote>\n\n"
-            "Your invite link\n<code>{link}</code>"
-        ),
-        "buttons": {"share": ("Share Link", "Share button"), "copy": ("Copy Link", "Copy button")},
-    },
-    "referral_notice": {
-        "title": "New referral notice (to referrer)", "group": "Refer", "vars": {},
-        "text": "{e_gift} <b>New referral</b>\nA friend joined through your invite link.", "buttons": {},
-    },
     "store_unavailable": {
         "title": "Store unavailable (catalog)", "group": "Shop", "vars": {},
         "text": "{e_warning} <b>Store temporarily unavailable</b>\nPlease try again in a moment.",
@@ -409,11 +393,6 @@ REG: dict[str, dict] = {
         "title": "Insufficient balance (at payment)", "group": "Shop", "vars": {},
         "text": "{e_warning} <b>Insufficient balance</b>\nAdd funds to your wallet and try again.",
         "buttons": {"add": ("Add Funds", "Add funds button")},
-    },
-    "referral_bonus": {
-        "title": "Referral bonus notice (to referrer)", "group": "Refer", "vars": {"amount": "commission credited"},
-        "text": "{e_fire} <b>Referral bonus</b>\n<blockquote>{e_money} Credited  <b>{amount}</b></blockquote>\n{e_gift} A friend you invited just made a purchase.",
-        "buttons": {},
     },
     "wallet_credited": {
         "title": "Wallet credited by admin (to user)", "group": "Wallet", "vars": {"added": "amount added", "balance": "new balance"},
