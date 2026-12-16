@@ -39,7 +39,7 @@ See **CCPAYMENT_SETUP.md** for the full step-by-step guide.
 Add Funds order: **UPI (INR) -> CCPayment · USDT**.
 
 ### Referral
-See [Verified invites setup](V62.md) before upgrading. Verified invites earn USDT shopping credit. Set the amount under Admin → Referral bonus.
+See [V63 referral setup](V63.md) for the migration and required chats. In Admin → Referral bonus, set the USDT amount and select the one product that accepts reward credit.
 
 ### Per-product markup
 `/setmarkup gemini_link 35` · `/delmarkup gemini_link` · `/markups`

@@ -31,12 +31,31 @@ input:focus{outline:2px solid #80e8cb}footer{margin-top:18px;color:#b8c8db;font-
 <button id="submit">Verify &amp; continue →</button>
 </form>
 <footer role="status"></footer>
+<footer>We use a browser ID, virtual device signals and network checks to prevent duplicate rewards. These checks only affect referral credit.</footer>
 </main>
 <script>
 const tg=window.Telegram?.WebApp, $=s=>document.querySelector(s);
 const statusText=$('footer'), input=$('input'), img=$('img');
 tg?.ready();
 tg?.expand();
+// Keep a random, origin-local browser ID. No device names or raw renderer strings are sent.
+function checks(){
+ let installation='', virtual=false;
+ try{
+  const key='cuppons.invite.installation';
+  installation=localStorage.getItem(key);
+  if(!/^[0-9a-f]{32}$/.test(installation)){
+   installation=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+   localStorage.setItem(key,installation);
+  }
+ }catch{installation=''}
+ try{
+  const gl=document.createElement('canvas').getContext('webgl');
+  const ext=gl?.getExtension('WEBGL_debug_renderer_info');
+  if(ext)virtual=/virtualbox|vmware|vbox|virgl|parallels display|android emulator|genymotion|bluestacks/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+ }catch{}
+ return {installation,virtual};
+}
 let done=false;
 async function verify(send){
  if(done){tg.close();return}
@@ -45,7 +64,7 @@ async function verify(send){
  statusText.textContent=send?'Checking…':'Preparing your code…';
  try{
   const data={init:tg.initData};
-  if(send)data.answer=input.value;
+  if(send)Object.assign(data,checks(),{answer:input.value});
   const result=await (await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).json();
   if(result.ok){
    done=true; input.required=false;

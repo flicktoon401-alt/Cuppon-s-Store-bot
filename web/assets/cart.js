@@ -148,7 +148,7 @@ async function review() {
       .join('')}</div>
     <div class="summary"><div class="between"><span>Wallet balance</span><strong>${usd(me.balance_usd)} USDT</strong></div>
     <div class="between"><span>Total</span>${price(amount)}</div></div>
-    ${me.bonus_credit > 0 ? `<p class="info">Shopping credit · ${usd(me.bonus_credit)} USDT available. Up to 5% applies automatically to eligible orders at settlement. Keep the full total available.</p>` : ''}
+    ${me.bonus_credit > 0 ? `<p class="info">Shopping credit · ${usd(me.bonus_credit)} USDT available. See Refer &amp; Earn in Telegram for the eligible product. Up to 5% applies at settlement. Keep the full total available.</p>` : ''}
     ${
       short > 0
         ? `<div class="info">Add at least ${usd(short)} USDT (about ${rupees(Math.ceil(short * state.rate))}) to complete your purchase.</div>

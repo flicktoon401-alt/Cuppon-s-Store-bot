@@ -8,6 +8,7 @@ import random
 import re
 import time
 import uuid
+from urllib.parse import urlencode
 from collections import Counter, defaultdict
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
@@ -30,7 +31,7 @@ import payment_qr
 import config as C
 import stock
 import invites
-from aiogram.types import InlineKeyboardButton
+from aiogram.types import InlineKeyboardButton, ChatMemberUpdated
 import stock_admin
 import bonus
 import feed
@@ -455,11 +456,12 @@ class UserMW(BaseMiddleware):
         if u and not u.is_bot:
             try:
                 text = (event.text or "") if isinstance(event, Message) else ""
-                if text.startswith("/start ref_") and not is_admin(u.id):
+                code = invites.start_code(text)
+                if code and not is_admin(u.id):
                     if not invites_ready() or C.INVITE_REWARD < Decimal("0.000001"):
                         await event.answer("Invite verification is temporarily unavailable. Please try again later.")
                         return
-                    await invites.register(db, u, text.removeprefix("/start ref_").strip())
+                    await invites.register(db, u, code)
                 row = await db.upsert_user(u.id, u.username, u.first_name)
             except Exception:
                 log.exception("db upsert failed")
@@ -486,9 +488,7 @@ class UserMW(BaseMiddleware):
             # v51: announce a brand-new user HERE (before force-join can stop the update), not only inside /start
             if not is_admin(u.id) and u.id not in _announced and _is_new(row):
                 _announced.add(u.id)
-                txt = (getattr(event, "text", None) or "") if isinstance(event, Message) else ""
-                ref = txt.split(maxsplit=1)[1][4:] if txt.startswith("/start ref_") and len(txt.split()) > 1 else ""
-                spawn(notify_new_user(event.bot, u, ref))
+                spawn(notify_new_user(event.bot, u, code or ""))
                 spawn(feed.new_member(u.first_name or u.username or "Someone"))  # group feed: "New member joined"
             lg = row.get("lang") or USER_LANG.get(u.id) or "en"
             S.LANG.set(lg if lg in TR_ALL else "en")
@@ -698,7 +698,7 @@ async def cb_wallet(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     credit = credit_usdt(dbuser.get("bonus_credit", 0))
     text = (f"<b>My Wallet</b>\n\nAvailable balance   <b>{both(bal, up=False)}</b>\n"
                 f"Shopping credit   <b>{credit}</b>\n\n"
-                "Invite credit applies automatically after successful checkout. Keep the full order amount available. "
+                "Open Refer &amp; Earn to see where you can use credit. Keep the full order amount available. "
                 "Credit covers up to 5% of eligible orders and cannot be transferred or withdrawn.")
     await show(cb, text, kb(
         [sb("wallet", "add", "dep", "success")],
@@ -1101,7 +1101,7 @@ def confirm_view(user: dict, p: dict, qty: int):
     if bal >= est:
         text = S.render("confirm", C.BOT_NAME, after=rs(bal - est, up=False), **v)
         if user.get("bonus_credit"):
-            text += "\n\n<b>Shopping credit</b> · Up to 5% applied at settlement, subject to margin. Full balance required."
+            text += "\n\n<b>Shopping credit</b> · Check Refer &amp; Earn for eligibility. Up to 5% off at settlement. Full balance required."
         k = kb([sb("confirm", "pay", quote_button(user["tg_id"], p, qty, est), "success", total=usdt(est))], back)
     else:
         text = S.render("confirm_short", C.BOT_NAME, short=rs(est - bal), **v)
@@ -1421,21 +1421,11 @@ async def cb_ref(cb: CallbackQuery, dbuser: dict):
     code = dbuser.get("invite_code")
     if not code or not invites_ready():
         return await show(cb, "Invitations are temporarily unavailable.", kb(nav()))
-    link = f"https://t.me/{me.username}?start=ref_{code}"
+    payload = dbuser.get("invite_alias") or "ref_" + code
+    link = f"https://t.me/{me.username}?start={payload}"
     stats = await db._req("POST", "/rpc/invite_stats", body={"p_owner": cb.from_user.id})
-    text = (f"<b>✦  Invite &amp; Earn   ·   {esc(C.BOT_NAME)}</b>\n\n"
-            f"Earn <b>{credit_usdt(C.INVITE_REWARD)}</b> in shopping credit per verified friend.\n\n"
-            f"<blockquote>Verified friends   <b>{stats['verified']}</b>\n"
-            f"Pending   <b>{stats['pending']}</b>\n"
-            f"Lifetime credit   <b>{credit_usdt(stats['earned'])}</b>\n"
-            f"Available   <b>{credit_usdt(dbuser['bonus_credit'])}</b></blockquote>\n\n"
-            "<b>How it works</b>\n01   Share your personal link with a new user.\n"
-            "02   They solve a CAPTCHA in Telegram and join all required chats.\n"
-            "03   Once they confirm, your credit arrives automatically.\n\n"
-            "<i>Up to 5% off eligible orders, limited by margin. Full balance required at checkout. "
-            "No transfers or withdrawals.</i>\n\n"
-            f"<b>Your invite link</b>\n<code>{link}</code>")
-    share = f"https://t.me/share/url?url={link}&text=Join%20our%20store%20with%20my%20invite"
+    text = invites.program_text(stats, dbuser["bonus_credit"], link)
+    share = "https://t.me/share/url?" + urlencode({"url": link, "text": "Join our store with my invite"})
     return await show(cb, text, kb([btn("Share invite", url=share, style="primary")],
                      [btn("Copy link", copy=link), btn("My wallet", "wallet")], nav()))
 
@@ -4623,6 +4613,94 @@ def invites_ready():
     return C.BASE_URL.startswith("https://") and bool(join_chat() or FJ_EXTRA)
 
 
+def required_chats():
+    return [fj_chat_id(chat) for _, chat, _ in admin_group_targets() if chat]
+
+
+def has_left(member):
+    return member.status in ("left", "kicked") or (
+        member.status == "restricted" and not member.is_member)
+
+
+async def revoke_guest(bot, uid, when, chat):
+    result = await db._req("POST", "/rpc/revoke_invite",
+                           body={"p_guest": uid, "p_left_at": when.isoformat(), "p_chat": str(chat).lower()})
+    if result and result["unused"]:
+        with suppress(Exception):
+            await bot.send_message(result["owner"],
+                "<b>Referral balance updated</b>\n\nA friend left a required chat. "
+                f"We removed <b>{invites.amount(result['unused'])}</b> of unused credit from that invite. "
+                "Past purchases are unchanged.", reply_markup=kb([btn("View rewards", "ref")]))
+
+
+@router.chat_member()
+async def referral_membership(change: ChatMemberUpdated):
+    if not has_left(change.new_chat_member) or has_left(change.old_chat_member):
+        return
+    handles = {str(change.chat.id)}
+    if change.chat.username:
+        handles.add("@" + change.chat.username.lower())
+    chat = next((key for key in required_chats() if str(key).lower() in handles), None)
+    if chat is None:
+        return
+    uid = change.new_chat_member.user.id
+    FJ_OK.pop(uid, None)
+    await revoke_guest(change.bot, uid, change.date, chat)
+
+
+async def check_guest(bot, uid, enrolled=None):
+    for chat in required_chats():
+        if enrolled is not None and str(chat).lower() not in enrolled:
+            continue
+        member = await bot.get_chat_member(chat, uid)
+        if has_left(member):
+            # Telegram only guarantees accurate third-party lookups for chat admins.
+            own = await bot.get_chat_member(chat, bot.id)
+            if own.status not in ("creator", "administrator") or chat not in required_chats():
+                continue
+            FJ_OK.pop(uid, None)
+            await revoke_guest(bot, uid, datetime.now(timezone.utc), chat)
+            return
+        await asyncio.sleep(.3)
+
+
+async def watch_invites(bot):
+    """Reconcile missed Telegram updates. Errors never count as a departure."""
+    cursor = 0
+    while True:
+        try:
+            if not required_chats() or await db.get_setting("invite_product") is None:
+                await asyncio.sleep(60)
+                continue
+            guests = await db._req("GET", "/invite_awards", params={
+                "select": "guest,required_chats", "revoked_at": "is.null", "guest": f"gt.{cursor}",
+                "order": "guest.asc", "limit": 100})
+            for entry in guests:
+                cursor = entry["guest"]
+                try:
+                    if entry["required_chats"] is None:
+                        # V62 has no record of which chats were required at approval.
+                        # Only reconcile confirmed memberships, never assume a new chat was required.
+                        enrolled = [str(chat).lower() for chat in required_chats()
+                                    if await is_member(bot, cursor, chat)]
+                        await db._req("PATCH", "/invite_awards",
+                                      params={"guest": f"eq.{cursor}", "required_chats": "is.null"},
+                                      body={"required_chats": enrolled})
+                    else:
+                        await check_guest(bot, cursor, entry["required_chats"])
+                except TelegramRetryAfter as exc:
+                    await asyncio.sleep(exc.retry_after + 1)
+                except Exception:
+                    log.warning("Could not recheck membership. Keeping invite active.")
+                await asyncio.sleep(.5)
+            if len(guests)<100:
+                cursor = 0
+                await asyncio.sleep(900)
+        except Exception:
+            log.warning("Referral reconciliation paused. Check V63 migration and database access.")
+            await asyncio.sleep(300)
+
+
 async def invite_join_prompt(bot, uid):
     try:
         missing = await fj_missing(bot, uid, strict=True)
@@ -4658,12 +4736,18 @@ async def invite_gate(event, u, row):
     if not callback or event.data != "joinchk":
         return await invite_join_prompt(bot, u.id)
     try:
+        chats = [str(chat).lower() for chat in required_chats()]
         missing = await fj_missing(bot, u.id, strict=True)
+        if not chats or chats != [str(chat).lower() for chat in required_chats()]:
+            return await invite_join_prompt(bot, u.id)
         if missing:
             return await bot.send_message(u.id, "<b>One last step</b>\nJoin the remaining chats and check again.",
                                           reply_markup=fj_markup(missing))
         owner = row["invite_owner"]
-        reward = await db._req("POST", "/rpc/verify_invite", body={"p_uid": u.id, "p_owner": owner})
+        params = {"p_uid": u.id, "p_owner": owner}
+        if row.get("invite_alias"):
+            params["p_chats"] = chats
+        reward = await db._req("POST", "/rpc/verify_invite", body=params)
     except Exception:
         log.exception("Invite verification unavailable")
         return await bot.send_message(u.id, "Could not confirm verification. Please try again.",
@@ -4672,11 +4756,11 @@ async def invite_gate(event, u, row):
     spawn(db.mark_join(u.id))
     if reward:
         with suppress(Exception):
-            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{credit_usdt(reward)}</b> shopping credit"
-                                   "\nYour reward applies automatically to eligible purchases.",
+            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{invites.amount(reward)}</b> shopping credit"
+                                   "\nOpen your rewards to see where you can use this credit.",
                                    reply_markup=kb([btn("View rewards", "ref")]))
-    if not reward:
-        # A banned sponsor cannot be paid. Let the verified guest continue.
+    if not reward and not row.get("invite_alias"):
+        # Legacy deployments may leave a denied guest pending. Preserve shop access.
         await db._req("PATCH", "/users", params={"tg_id": f"eq.{u.id}", "verified_at": "is.null"},
                       body={"invite_owner": None, "invite_reward": None})
     t, k = home_view(row, u)
@@ -5507,16 +5591,63 @@ async def cb_cz_reset(cb: CallbackQuery):
 RT: dict = {}  # runtime overrides persisted in settings "runtime"
 
 
-def referral_panel():
+async def referral_panel():
+    setting = await db.get_setting("invite_product")
+    selected = json.loads(setting or "{}")
+    name = esc(selected.get("name") or "Not selected · spending paused")
+    if setting is None:
+        name = "Apply upgrade_v63.sql to enable product restrictions"
     status = "Ready" if invites_ready() else "Setup needed · check HTTPS and required chats"
     text = (f"<b>Referral rewards</b>\n\n"
             f"<blockquote>Bonus per verified invite\n<b>{credit_usdt(C.INVITE_REWARD)}</b></blockquote>\n\n"
+            f"Reward product   <b>{name}</b>\n\n"
             f"Verification   <b>{status}</b>\nMini App CAPTCHA → Required chats → Credit\n\n"
             "New amounts apply to new signups. Pending invites keep their original bonus.\n\n"
             "<b>Checkout limits</b>\nUp to 5% of the order and 20% of gross profit.")
     return text, kb([btn("Change bonus", "refadm:edit", "primary", icon="none")],
+                    [btn("Select reward product", "refadm:products:0", icon="none")],
                     [btn("Required chats", "adm_fj"), btn("View invite page", "ref")],
                     [btn("Back to admin", "adm")])
+
+
+async def reward_product_picker(cb, action):
+    if not re.fullmatch(r"products:[0-9]{1,6}|(?:choose|apply):[0-9a-f]{8}", action):
+        return
+    step, token = action.split(":")
+    back = [btn("Back to referral settings", "refadm:home")]
+    if await db.get_setting("invite_product") is None:
+        return await show(cb, "Run <code>upgrade_v63.sql</code> in Supabase before choosing a product.", kb(back))
+    try:
+        products = await get_products()
+    except Exception:
+        return await show(cb, "Could not load products. Try again shortly.", kb(back))
+    if step == "products":
+        items = sorted(products.values(), key=lambda p: (p["name"].casefold(), p["key"]))
+        last = max(0, (len(items)-1)//8)
+        page = min(int(token), last)
+        rows = [[btn(short(p["name"], 42), "refadm:choose:"+pkh(p["key"]), icon="none")]
+                for p in items[page*8:page*8+8]]
+        arrows = []
+        if page:
+            arrows.append(btn("Previous", f"refadm:products:{page-1}"))
+        if page < last:
+            arrows.append(btn("Next", f"refadm:products:{page+1}"))
+        return await show(cb, f"<b>Choose one reward product</b>   ·   {page+1}/{last+1}\n\n"
+                          + ("Only purchases of this product can use referral credit." if rows else
+                             "No products available. Publish a product first."), kb(*rows, arrows, back))
+    matches = [p for p in products.values() if pkh(p["key"]) == token]
+    if len(matches) != 1:
+        return await show(cb, "Product unavailable or ambiguous. Pick another item.", kb(back))
+    p = matches[0]
+    product = {"key": p["key"], "name": nice(p["name"])}
+    if step == "choose":
+        return await show(cb, f"<b>{esc(product['name'])}</b>\n<code>{esc(p['key'])}</code>\n\n"
+                          "Apply all unspent referral credit only to this product from now on?",
+                          kb([btn("Confirm product", "refadm:apply:"+token, "success")],
+                             [btn("Choose another", "refadm:products:0")], back))
+    await db.set_setting("invite_product", json.dumps(product))
+    spawn(db.audit(f"bot:{cb.from_user.id}", "setting", "invite_product", p["key"]))
+    await show(cb, *await referral_panel())
 
 
 @router.callback_query(F.data.startswith("refadm:"))
@@ -5526,6 +5657,8 @@ async def referral_admin(cb: CallbackQuery, state: FSMContext):
     action = cb.data.split(":", 1)[1]
     await state.clear()
     await cb.answer()
+    if action.startswith(("products:", "choose:", "apply:")):
+        return await reward_product_picker(cb, action)
     if action == "edit":
         rows = [[btn(f"{v} USDT", "refadm:pick:"+v, icon="none") for v in pair]
                 for pair in C.INVITE_PRESETS]
@@ -5540,14 +5673,14 @@ async def referral_admin(cb: CallbackQuery, state: FSMContext):
     if action.startswith(("pick:", "save:")):
         step, amount = action.split(":", 1)
         if not any(amount in pair for pair in C.INVITE_PRESETS):
-            return await show(cb, *referral_panel())
+            return await show(cb, *await referral_panel())
         if step == "pick":
             return await show(cb, f"<b>Confirm bonus</b>\n\n{credit_usdt(C.INVITE_REWARD)} → <b>{amount} USDT</b>\n"
                               "Applies to new signups only.",
                               kb([btn("Save bonus", "refadm:save:"+amount, "success")],
                                  [btn("Cancel", "refadm:edit")]))
         await set_runtime("INVITE_REWARD", amount, f"bot:{cb.from_user.id}")
-    await show(cb, *referral_panel())
+    await show(cb, *await referral_panel())
 
 
 async def set_runtime(key: str, value, actor: str = "bot"):
@@ -5620,7 +5753,7 @@ async def msg_set_value(m: Message, state: FSMContext):
     elif not val:
         return await retry_prompt(m, state, "Value can't be empty.")
     await set_runtime(key, val, f"bot:{m.from_user.id}")
-    tt, k = referral_panel() if key == "INVITE_REWARD" else _settings_view()
+    tt, k = await referral_panel() if key == "INVITE_REWARD" else _settings_view()
     await answer_in(m, state, f"{E('success')} <b>Saved</b>\n\n{tt}", k)
 
 
@@ -5826,6 +5959,7 @@ def main():
             spawn(alert_watch(bot))
             spawn(stock_admin.watch(bot, db, notify_admins, _broadcast_alert, ALERT_COOLDOWN, ALERT_MIN_DROP))
             spawn(join_watch(bot))
+            spawn(watch_invites(bot))
             if ccpay:
                 spawn(cc_reconcile(bot))  # polling mode has no webhook: reconciliation credits the deposits
             try:
@@ -5865,6 +5999,7 @@ def main():
         spawn(alert_watch(bot))
         spawn(stock_admin.watch(bot, db, notify_admins, _broadcast_alert, ALERT_COOLDOWN, ALERT_MIN_DROP))
         spawn(join_watch(bot))
+        spawn(watch_invites(bot))
         if bp_enabled():
             log.info("Binance Pay (amount + Order ID verification) enabled")
         if ccpay:

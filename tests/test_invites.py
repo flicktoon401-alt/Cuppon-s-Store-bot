@@ -81,6 +81,7 @@ class InviteTests(AioHTTPTestCase):
             self.assertNotIn("REFERRAL_PERCENT",main.C.RUNTIME)
             self.assertNotIn("VERIFIED_INVITES",main.C.RUNTIME)
 
+    @patch.object(main.db, "get_setting", AsyncMock(return_value=None))
     async def test_admin_rewards(self):
         cb, state = AsyncMock(), AsyncMock()
         cb.from_user.id = 42
@@ -126,3 +127,91 @@ class InviteTests(AioHTTPTestCase):
             button = bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard[0][0]
             self.assertEqual(button.web_app.url,"https://example.invalid/invite/verify")
             self.assertEqual(self.db._req.call_args.kwargs["body"]["invite_owner"],123)
+
+    async def test_short_link_and_program(self):
+        code="EF101020BADA"
+        self.assertEqual(invites.start_code("/start "+code),code)
+        self.assertIsNone(invites.start_code("/start 123456789"))
+        self.assertIsNone(invites.start_code("/start wl_"+24*"a"))
+        self.db._req.return_value=[{"tg_id":123}]
+        await invites.register(self.db,SimpleNamespace(id=456),code)
+        self.assertEqual(self.db._req.await_args_list[0].kwargs["params"]["invite_alias"],"eq."+code)
+        stats={"verified":5,"version":63,"available":"0.02","product":{"name":"A & B"}}
+        with patch.object(main.C,"INVITE_REWARD","0.145"):
+            text=invites.program_text(stats,0,"https://t.me/shop?start="+code)
+        for expected in ["0.1450 USDT","0.0200 USDT","Active referrals","A &amp; B",code,"unused credit"]:
+            self.assertIn(expected,text)
+        self.assertNotIn("₹",text)
+
+    async def test_signals_and_network(self):
+        req=SimpleNamespace(remote="8.8.8.8", headers={"X-Forwarded-For":"9.9.9.9, 1.1.1.1"})
+        client={"installation":"a"*32}
+        with patch.dict(invites.os.environ,INVITE_PROXY_HOPS="0",INVITE_BLOCKED_NETWORKS="1.1.1.0/24"):
+            values=invites.referral_signals(req,client)
+            self.assertIsNone(values["invite_risk"])
+            self.assertNotIn("8.8.8.8",str(values))
+            self.assertNotIn("a"*32,str(values))
+            self.assertEqual(invites.referral_signals(req,dict(client,virtual=True))["invite_risk"],"virtual_client")
+            self.assertEqual(invites.referral_signals(req,{})["invite_risk"],"missing_client")
+            req.headers["User-Agent"]="Android sdk_gphone_x86"
+            self.assertEqual(invites.referral_signals(req,client)["invite_risk"],"virtual_client")
+            invites.os.environ["INVITE_PROXY_HOPS"]="1"
+            self.assertEqual(invites.referral_signals(req,client)["invite_risk"],"blocked_network")
+
+    async def test_product_selection(self):
+        cb=AsyncMock()
+        product={"key":"abc","name":"Test Item"}
+        self.db.get_setting.return_value="{}"
+        with patch.object(main,"get_products",AsyncMock(return_value={"abc":product})), patch.object(main,"db",self.db), \
+                patch.object(main,"show",AsyncMock()) as show:
+            await main.reward_product_picker(cb,"products:0")
+            choice=show.call_args.args[2].inline_keyboard[0][0].callback_data
+            await main.reward_product_picker(cb,choice.removeprefix("refadm:"))
+            self.db.set_setting.assert_not_awaited()
+            choose=show.call_args.args[2].inline_keyboard[0][0].callback_data
+            await main.reward_product_picker(cb,choose.removeprefix("refadm:"))
+            self.db.set_setting.assert_awaited_once_with("invite_product",json.dumps(product))
+
+    async def test_membership_change(self):
+        change=SimpleNamespace(chat=SimpleNamespace(id=-42,username="group"),
+                 new_chat_member=SimpleNamespace(status="left",user=SimpleNamespace(id=2)),
+                 old_chat_member=SimpleNamespace(status="member"),bot=AsyncMock(),date=main.datetime.now(main.timezone.utc))
+        with patch.object(main,"required_chats",return_value=["@Group"]),patch.object(main,"revoke_guest",AsyncMock()) as revoke:
+            await main.referral_membership(change)
+            revoke.assert_awaited_once_with(change.bot,2,change.date,"@Group")
+            change.chat.username="other"
+            await main.referral_membership(change)
+            change.bot.get_chat_member.side_effect=TimeoutError
+            with self.assertRaises(TimeoutError):
+                await main.check_guest(change.bot,2)
+            self.assertEqual(revoke.await_count,1)
+
+    async def test_check_guest_requires_admin_and_original_chat(self):
+        bot=AsyncMock()
+        with patch.object(main,"required_chats",return_value=[-11]), patch.object(main,"revoke_guest",AsyncMock()) as revoke:
+            await main.check_guest(bot,77,["-22"])
+            bot.get_chat_member.assert_not_awaited()
+            bot.get_chat_member.side_effect=[SimpleNamespace(status="left"),SimpleNamespace(status="member")]
+            await main.check_guest(bot,77,["-11"])
+            revoke.assert_not_awaited()
+            bot.get_chat_member.side_effect=[SimpleNamespace(status="left"),SimpleNamespace(status="administrator")]
+            await main.check_guest(bot,77,["-11"])
+            revoke.assert_awaited_once()
+
+    async def test_risk_decline_only_affects_credit(self):
+        bot=AsyncMock()
+        guest=main.Message(message_id=1,date=1,chat={"id":456,"type":"private"})
+        from aiogram.types import CallbackQuery
+        event=CallbackQuery(id="invite",from_user={"id":456,"first_name":"Guest","is_bot":False},
+                            data="joinchk",chat_instance="shop",message=guest).as_(bot)
+        self.db._req.return_value=0
+        with patch.object(main,"db",self.db),patch.object(main,"invites_ready",return_value=True), \
+                patch.object(main,"required_chats",return_value=["@demo"]),patch.object(main,"fj_missing",AsyncMock(return_value=[])):
+            await main.invite_gate(event,event.from_user,{"tg_id":456,"invite_alias":"ABCDEF123456",
+                "invite_owner":123,"balance":0,"total_spent":0,"captcha_ok":True})
+            self.assertEqual(self.db._req.call_args.kwargs["body"]["p_chats"],["@demo"])
+            bot.send_message.assert_awaited_once()
+            self.assertEqual(bot.send_message.call_args.args[0],456)
+            keyboard=bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard
+            self.assertTrue(any(btn.callback_data=="shop" for row in keyboard for btn in row))
+            self.assertFalse(any("USDT" in btn.text for row in keyboard for btn in row if btn.callback_data=="ref"))
