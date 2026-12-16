@@ -639,7 +639,7 @@ SAMPLE = {
     "payid": "123456789", "usdt": "6.00 USDT", "inr": "₹600.00", "referral": "0.50 USDT", "page": "1", "product": "Netflix Premium", "paid_label": "Paid", "paid": "2.67 USDT · ₹240", "status": "Completed",
     "q": "netflix", "n": "3", "more": "", "reason": "This product is temporarily unavailable.", "added": "2.78 USDT (₹250)", "min": "10", "max": "10,000",
     "group": "Cuppons Store Community", "members": "6,498",
-    "coupon": "SPOT-3M-AB12-CD34", "hours": "24", "reward": "Spotify Premium 3 Months", "when": "11 Jun 2026, 14:30 UTC", "percent": "10", "invited": "5", "earned": "1.33 USDT · ₹120", "link": "https://t.me/yourbot?start=ref_123",
+    "coupon": "SPOT-3M-AB12-CD34", "hours": "24", "reward": "Spotify Premium 3 Months", "when": "11 Jun 2026, 14:30 UTC", "percent": "10", "invited": "5", "earned": "1.33 USDT · ₹120", "link": "https://t.me/yourbot?start=ref_c4af8e976391b4fdbaa46d15903c99b87",
 }
 
 

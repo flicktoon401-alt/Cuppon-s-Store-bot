@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
+import config as C
 
 
 class DBError(Exception):
@@ -275,6 +276,8 @@ class DB:
         """Users never asked about the community group yet (oldest first). new=True: created at/after `since`, else before."""
         params = {"select": "tg_id,first_name,username,created_at", "is_banned": "eq.false", "tg_id": "gt.0", "join_nudged_at": "is.null",
                   "order": "created_at.asc", "limit": limit}
+        if C.VERIFIED_INVITES:
+            params["or"] = "(invite_owner.is.null,captcha_ok.is.true)"
         if since:
             params["created_at"] = f"{'gte' if new else 'lt'}.{since}"
         return await self._req("GET", "/users", params=params)

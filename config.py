@@ -44,6 +44,8 @@ CCPAYMENT_USE_NOTIFY_URL = os.getenv("CCPAYMENT_USE_NOTIFY_URL", "0").strip() in
 DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Kolkata").strip() or "UTC"
 MIN_DEPOSIT = Decimal(os.getenv("MIN_DEPOSIT", "5"))
 MAX_DEPOSIT = Decimal(os.getenv("MAX_DEPOSIT", "500"))
+VERIFIED_INVITES = False
+INVITE_REWARD = Decimal("0.02")
 REFERRAL_PERCENT = Decimal(os.getenv("REFERRAL_PERCENT", "10"))  # % of YOUR PROFIT per referred purchase
 
 # Binance Pay (personal account + READ-ONLY API key; auto-verified by unique amount)
@@ -102,6 +104,8 @@ RUNTIME = {
     "BOT_NAME": ("str", "Bot name", "Shown in the welcome message"),
     "SUPPORT_USERNAME": ("str", "Support username", "Without @"),
     "MARKUP_PERCENT": ("dec", "Default markup %", "On top of the supplier price"),
+    "VERIFIED_INVITES": ("flag", "Verified invites", "On: CAPTCHA + required chats. Off: classic purchase commission."),
+    "INVITE_REWARD": ("dec", "Invite credit (USDT)", "Shopping credit per verified invite, set at signup"),
     "REFERRAL_PERCENT": ("dec", "Referral % of profit", "Paid to the referrer on every purchase"),
     "MIN_DEPOSIT": ("dec", "Min crypto deposit ($)", "CCPayment"),
     "MAX_DEPOSIT": ("dec", "Max crypto deposit ($)", "CCPayment"),
@@ -131,6 +135,15 @@ RUNTIME = {
 }
 
 
+def valid_reward(value):
+    try:
+        amount = Decimal(str(value))
+        return (amount.is_finite() and Decimal("0.000001") <= amount < Decimal("1e12")
+                and amount == amount.quantize(Decimal("0.000001")))
+    except ArithmeticError:
+        return False
+
+
 def runtime_values() -> dict:
     out = {}
     for k, (t, _l, _h) in RUNTIME.items():
@@ -150,7 +163,7 @@ def apply_runtime(values: dict):
                 globals()[k] = v in (True, "1", "true", "True", 1)
             elif t == "dec":
                 d = Decimal(str(v))
-                if d < 0:
+                if d < 0 or (k == "INVITE_REWARD" and not valid_reward(v)):
                     continue
                 globals()[k] = d
             else:

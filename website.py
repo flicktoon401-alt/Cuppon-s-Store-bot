@@ -314,6 +314,7 @@ def _me_json(me: dict) -> dict:
         "username": u.get("username"),
         "id": me["uid"],
         "balance_usd": _num(bal),
+        "bonus_credit": _num(u.get("bonus_credit") or 0),
         "balance_inr": _num(_inr_floor(bal)),
         "spent_usd": _num(u.get("total_spent") or 0),
     }
@@ -808,6 +809,7 @@ def _order_json(row: dict) -> dict:
         "id": T.pkh(row.get("product_key") or ""),
         "quantity": int(row.get("quantity") or 0),
         "status": st,
+        "bonus_used": _num(row.get("bonus_used") or 0),
         "usd": _num(paid),
         "inr": _num(_inr(paid)),
         "created_at": row.get("created_at"),
@@ -1051,7 +1053,8 @@ async def _buy_locked(me, key, qty, idem, quoted):
         return await _receipt(uid, finished["order"])
 
     _bestsellers.invalidate()
-    ref_id = user.get("referred_by")
+    charged = Decimal(str(finished["order"]["charged"]))
+    ref_id = None if C.VERIFIED_INVITES else user.get("referred_by")
     if ref_id:
         com = ((charged - cost) * C.REFERRAL_PERCENT / 100).quantize(SIX, rounding=ROUND_DOWN)
         if com > 0:

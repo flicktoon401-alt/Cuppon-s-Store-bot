@@ -864,6 +864,10 @@ async def act_settings(x, form: dict):
         if k not in form:
             continue
         val = str(form[k]).strip()
+        if k == "INVITE_REWARD" and not C.valid_reward(val):
+            return "Use a positive USDT amount with up to six decimals.", False
+        if k == "VERIFIED_INVITES" and val in ("1","true","True") and not x.invites_ready():
+            return "Set the HTTPS webhook URL and at least one required chat first.", False
         if t == "dec" and parse_dec(val) is None:
             return f"“{label}” must be a number.", False
         if t == "str" and not val and k not in ("SUPPORT_USERNAME", "DEPOSIT_INFO"):

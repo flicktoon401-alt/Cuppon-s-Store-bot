@@ -39,7 +39,7 @@ See **CCPAYMENT_SETUP.md** for the full step-by-step guide.
 Add Funds order: **UPI (INR) -> CCPayment · USDT**.
 
 ### Referral
-Link: `t.me/<bot>?start=ref_<user_id>` — referrer gets `REFERRAL_PERCENT`% of your *profit* on every purchase by invited users.
+See [Verified invites setup](V62.md) before upgrading. Both modes share a private invite code. Classic mode pays a percentage of profit on referred purchases.
 
 ### Per-product markup
 `/setmarkup gemini_link 35` · `/delmarkup gemini_link` · `/markups`
