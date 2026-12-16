@@ -528,7 +528,7 @@ def home_view(user: dict, tg_user):
     rows = [
         shopping,
         [sb("home", "wallet", "wallet"), sb("home", "orders", "ord:0")],
-        [btn(f"Invite & Earn · {credit_usdt(C.INVITE_REWARD)}", "ref", icon="refer"), ssupport("home", "support")],
+        [sb("home", "refer", "ref"), ssupport("home", "support")],
     ]
     rows.append([sb("home", "language", "lang")] + ([sb("home", "api", "apiu")] if RA.enabled() else []))
     if is_admin(tg_user.id):
