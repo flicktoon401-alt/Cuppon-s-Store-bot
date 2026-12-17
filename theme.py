@@ -118,12 +118,17 @@ def base(e: str) -> str:
     return e.replace("️", "")
 
 
-def E(slot: str) -> str:
+def emoji_id(slot: str) -> str | None:
+    return EMO.get(slot) or EMO.get(SLOT_ALIAS.get(slot, ""))
+
+
+def E(slot: str, *, icons: dict[str, str] | None = None) -> str:
     """Inline emoji for a status moment (success / warning / loading ...). Animated if mapped, else plain."""
     g = GLYPH.get(slot, "")
-    cid = EMO.get(slot) or EMO.get(SLOT_ALIAS.get(slot, ""))
+    cid = emoji_id(slot) if icons is None else icons.get(slot)
     if cid and CE["on"]:
-        FALLBACK[cid] = g
+        if icons is None:
+            FALLBACK[cid] = g
         return f'<tg-emoji emoji-id="{cid}">{g}</tg-emoji>'
     return g
 
@@ -167,7 +172,7 @@ def btn(text, cb=None, style=None, url=None, icon=None, copy=None):
         cb = None
     if icon:
         is_raw = str(icon).isdigit()
-        cid = str(icon) if is_raw else (EMO.get(icon) or EMO.get(SLOT_ALIAS.get(icon, "")))
+        cid = str(icon) if is_raw else emoji_id(icon)
         glyph = "🔹" if is_raw else GLYPH.get(icon, "")
         if cid and CE["on"]:
             FALLBACK[cid] = glyph

@@ -3372,6 +3372,7 @@ async def picker_view(bot: Bot, title: str, packs: list[str], pi: int, page: int
 
 class EmojiSend(StatesGroup):
     slot = State()   # waiting for ONE premium emoji (or a pack link) for the chosen slot
+    referral = State()
     bulk = State()   # waiting for a message with many premium emoji, assigned to the slots in order
 
 
@@ -3408,7 +3409,8 @@ def slots_view(note: str = ""):
         + "Tap a slot to change it. To use <b>any</b> premium emoji, open a slot and send the emoji here, or use <b>Send emojis</b> to fill many slots in one message."
     )
     btns = [btn(T.SLOT_LABEL[s], f"es:{s}", icon=s) for s in T.SLOTS]
-    rows = [btns[i : i + 3] for i in range(0, len(btns), 3)]
+    rows = [[btn("Referral emojis", "reficons", "primary", icon="none")]]
+    rows.extend(btns[i : i + 3] for i in range(0, len(btns), 3))
     rows.append([btn("Send emojis (bulk)", "ebulk", "primary", icon="none")])
     rows.append([btn("Auto-fill all", "eauto", "success", icon="none"), btn("Reset", "ereset", icon="none")])
     rows.append(nav("adm"))
@@ -3423,6 +3425,72 @@ async def cb_adm_theme(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
     t, k = slots_view()
     await show(cb, t, k)
+
+
+def referral_icons_view(note=""):
+    preview = "\n".join(f"{invites.page_emoji(s)} {esc(label)}" for s, label in invites.PAGE_LABELS.items())
+    text = ("<b>Referral emojis</b>\nChoose a line to change its emoji. "
+            "Only the Refer &amp; Earn message will change.\n\n"
+            f"<blockquote>{preview}</blockquote>")
+    if note:
+        text += f"\n\n{esc(note)}"
+    if not CE["on"]:
+        text += "\n\nAnimated emojis are off. Your selections will be saved."
+    buttons = [btn(label, f"reficon:{s}:0:0", icon="none") for s, label in invites.PAGE_LABELS.items()]
+    rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
+    return text, kb(*rows, [btn("Emoji theme", "adm_theme", icon="none"),
+                            btn("Referral settings", "refadm:home", icon="none")])
+
+
+@router.callback_query(F.data == "reficons")
+async def cb_referral_icons(cb: CallbackQuery, state: FSMContext):
+    if not await _guard(cb):
+        return
+    await state.clear()
+    await cb.answer()
+    await show(cb, *referral_icons_view())
+
+
+@router.callback_query(F.data.startswith("reficon:") | F.data.startswith("refpick:"))
+async def cb_referral_icon(cb: CallbackQuery, state: FSMContext):
+    if not await _guard(cb):
+        return
+    match = re.fullmatch(r"(reficon|refpick):([a-z]+):([0-9]{1,5}):([0-9]{1,6})", cb.data)
+    if not match or match[2] not in invites.PAGE_LABELS or int(match[3]) >= len(T.THEME_PACKS):
+        return await cb.answer("Not available", show_alert=True)
+    slot, pi, index = match[2], int(match[3]), int(match[4])
+    label = invites.PAGE_LABELS[slot]
+    if match[1] == "refpick":
+        items = await get_pack(cb.bot, T.THEME_PACKS[pi])
+        if index >= len(items):
+            return await cb.answer("Not available", show_alert=True)
+        await invites.set_page_emoji(db, slot, items[index][0])
+        await state.clear()
+        await cb.answer("Referral emoji saved")
+        return await show(cb, *referral_icons_view(f"{label} updated."))
+
+    await cb.answer()
+    hint = "Pick a number or send a premium emoji here. Only the referral message will change."
+    await state.set_state(EmojiSend.referral)
+    await state.update_data(ref_slot=slot, ref=(cb.message.chat.id, cb.message.message_id, bool(cb.message.photo)),
+                            prompt=hint, cancel="reficons")
+    view = await picker_view(cb.bot, f"Referral · {esc(label)}", T.THEME_PACKS, pi, index,
+                             f"reficon:{slot}", f"refpick:{slot}", "reficons", hint)
+    await show(cb, *view)
+
+
+@router.message(EmojiSend.referral, ~F.text.startswith("/"))
+async def msg_referral_icon(m: Message, state: FSMContext):
+    if not is_admin(m.from_user.id):
+        return
+    slot = (await state.get_data()).get("ref_slot")
+    if slot not in invites.PAGE_LABELS:
+        return await state.clear()
+    ids = _custom_ids(m)
+    if len(ids) != 1:
+        return await retry_prompt(m, state, "Please send one Telegram premium emoji.")
+    await invites.set_page_emoji(db, slot, ids[0][0])
+    await answer_in(m, state, *referral_icons_view(f"{invites.PAGE_LABELS[slot]} updated."))
 
 
 SLOT_HINT = "Send <b>any premium emoji</b> in this chat to use it for this slot, or send an emoji pack link to add that pack here."
@@ -5616,6 +5684,7 @@ async def referral_panel():
             "New amounts apply to new signups. Pending invites keep their original bonus.")
     return text, kb([btn("Change bonus", "refadm:edit", "primary", icon="none")],
                     [btn("Select reward product", "refadm:products:0", icon="none")],
+                    [btn("Referral emojis", "reficons", icon="none")],
                     [btn("Required chats", "adm_fj"), btn("View invite page", "ref")],
                     [btn("Back to admin", "adm")])
 
@@ -5933,6 +6002,10 @@ async def first_start_setup(bot: Bot):
             log.info("filled %s new emoji slots", len(f))
         except Exception:
             log.exception("filling new emoji slots failed")
+    try:
+        await invites.load_page_emojis(db)
+    except Exception:
+        log.exception("could not load referral emojis")
     if not BRANDS:  # first start: auto-apply all built-in logos
         try:
             n, _ = await apply_brand_presets(bot)

@@ -1,9 +1,11 @@
 """Telegram verified invites. Only a new account can acquire a sponsor."""
+import asyncio
 import base64
 import hashlib
 import hmac
 import io
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -18,7 +20,7 @@ from aiohttp import web
 from PIL import Image, ImageDraw, ImageFont
 
 import config as C
-from theme import E
+import theme
 
 PAGE = Path(__file__).with_name("verify.html")
 CODE = re.compile(r"c[0-9a-f]{32}")
@@ -185,17 +187,59 @@ def amount(value):
     return f"{whole}.{fraction.rstrip('0').ljust(4, '0')} USDT"
 
 
+PAGE_LABELS = {
+    "money": "Refer & Earn", "gift": "Per verified invite", "pay": "Reward balance",
+    "group": "Active referrals", "share": "Your invite link", "star": "How to earn",
+}
+PAGE_EMOJIS: dict[str, str] = {}
+_emoji_lock = asyncio.Lock()
+
+
+def _theme_snapshot():
+    return {slot: theme.emoji_id(slot) or "" for slot in PAGE_LABELS}
+
+
+async def load_page_emojis(db):
+    """Copy the current theme once, after the startup theme has been applied."""
+    raw = await db.get_setting("referral_emojis")
+    if raw is None:
+        if not theme.EMO:
+            return
+        icons = _theme_snapshot()
+        await db.set_setting("referral_emojis", json.dumps(icons))
+    else:
+        saved = json.loads(raw)
+        icons = {s: value if isinstance(value := saved.get(s), str) and value.isdecimal() else ""
+                 for s in PAGE_LABELS}
+    PAGE_EMOJIS.clear()
+    PAGE_EMOJIS.update(icons)
+
+
+async def set_page_emoji(db, slot, emoji_id):
+    if slot not in PAGE_LABELS or not emoji_id.isdecimal():
+        raise ValueError("Invalid referral emoji")
+    async with _emoji_lock:
+        icons = PAGE_EMOJIS.copy() or _theme_snapshot()
+        icons[slot] = emoji_id
+        await db.set_setting("referral_emojis", json.dumps(icons))
+        PAGE_EMOJIS.update(icons)
+
+
+def page_emoji(slot):
+    return theme.E(slot, icons=PAGE_EMOJIS or None)
+
+
 def program_text(stats, balance, link):
     from html import escape
     modern = stats.get("version", 0) >= 63
     return (
-        f"{E('money')} <b>Refer &amp; Earn</b>\n"
+        f"{page_emoji('money')} <b>Refer &amp; Earn</b>\n"
         "Bring a friend to the store and earn USDT for your next purchase.\n\n"
-        f"<blockquote>{E('gift')} Per verified invite   <b>{amount(C.INVITE_REWARD)}</b>\n"
-        f"{E('pay')} Reward balance   <b>{amount(stats.get('available', balance))}</b>\n"
-        f"{E('group')} {'Active' if modern else 'Verified'} referrals   <b>{stats['verified']}</b></blockquote>\n\n"
-        f"{E('share')} <b>Your invite link</b>\n<code>{escape(link)}</code>\n\n"
-        f"{E('star')} <b>How to earn</b>\n"
+        f"<blockquote>{page_emoji('gift')} Per verified invite   <b>{amount(C.INVITE_REWARD)}</b>\n"
+        f"{page_emoji('pay')} Reward balance   <b>{amount(stats.get('available', balance))}</b>\n"
+        f"{page_emoji('group')} {'Active' if modern else 'Verified'} referrals   <b>{stats['verified']}</b></blockquote>\n\n"
+        f"{page_emoji('share')} <b>Your invite link</b>\n<code>{escape(link)}</code>\n\n"
+        f"{page_emoji('star')} <b>How to earn</b>\n"
         "1. Share your link with a new friend.\n"
         "2. They solve the Mini App CAPTCHA, join the required chats and confirm membership.\n"
         "3. Once the invite passes our checks, your balance updates automatically."

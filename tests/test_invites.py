@@ -3,6 +3,7 @@ import hmac
 import json
 import time
 from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 
@@ -298,3 +299,87 @@ class InviteTests(AioHTTPTestCase):
         for text in [review, admin]:
             for term in ["₹100", "₹300", "2%", "3%", "Estimated credit", "Bonus rate"]:
                 self.assertNotIn(term, text)
+
+
+class ReferralEmojiTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = self.enterContext(patch.object(main, "db", AsyncMock()))
+        self.db.get_setting.return_value = None
+        self.original = {"money": "101", "gift": "102", "pay": "103", "refer": "104",
+                         "share": "105", "star": "106", "wallet": "107"}
+        self.enterContext(patch.dict(main.EMO, self.original, clear=True))
+        self.enterContext(patch.dict(main.CE, {"on": True, "fail": 0}))
+        self.enterContext(patch.dict(main.T.FALLBACK))
+        self.enterContext(patch.dict(invites.PAGE_EMOJIS, clear=True))
+        self.cb, self.state = AsyncMock(), AsyncMock()
+        self.cb.from_user.id = 42
+        self.cb.message = SimpleNamespace(chat=SimpleNamespace(id=42), message_id=7, photo=None)
+        self.enterContext(patch.object(main, "is_admin", side_effect=lambda uid: uid == 42))
+        self.show = self.enterContext(patch.object(main, "show", AsyncMock()))
+
+    async def test_copy_current_theme_then_keep_all_six_independent_across_restarts(self):
+        def page():
+            return invites.program_text({"verified": 0, "version": 64}, 0, "link")
+
+        before = page()
+        await invites.load_page_emojis(self.db)
+        self.assertEqual(page(), before)
+        self.assertEqual(invites.PAGE_EMOJIS["group"], "104")  # inherits the refer alias once
+        for i, slot in enumerate(("money", "gift", "pay", "group", "share", "star")):
+            await invites.set_page_emoji(self.db, slot, str(200+i))
+            self.assertIn(f'emoji-id="{200+i}"', page())
+            self.assertNotIn(f'emoji-id="{101+i}"', page())
+        self.assertEqual(main.EMO, self.original)
+        for call in self.db.set_setting.await_args_list:
+            self.assertEqual(call.args[0], "referral_emojis")
+        expected = page()
+        main.EMO.clear()
+        invites.PAGE_EMOJIS.clear()
+        self.db.get_setting.return_value = self.db.set_setting.await_args.args[1]
+        await invites.load_page_emojis(self.db)
+        self.assertEqual(page(), expected)
+        main.CE["on"] = False
+        self.assertNotIn("<tg-emoji", page())
+        self.assertIn("⭐ <b>How to earn</b>", page())
+
+    async def test_admin_picker_and_direct_emoji_save_only_to_referrals(self):
+        def callbacks(keys):
+            return [b.callback_data for row in keys.inline_keyboard for b in row]
+
+        self.assertIn("reficons", callbacks(main.slots_view()[1]))
+        self.assertIn("reficons", callbacks((await main.referral_panel())[1]))
+        await main.cb_referral_icons(self.cb, self.state)
+        self.assertIn("reficon:pay:0:0", callbacks(self.show.await_args.args[2]))
+        self.cb.data = "reficon:pay:0:0"
+        with patch.object(main, "get_pack", AsyncMock(return_value=[("555", "💳")])):
+            await main.cb_referral_icon(self.cb, self.state)
+            self.state.set_state.assert_awaited_with(main.EmojiSend.referral)
+            self.assertIn("refpick:pay:0:0", callbacks(self.show.await_args.args[2]))
+            self.cb.data = "refpick:pay:0:0"
+            await main.cb_referral_icon(self.cb, self.state)
+        self.assertIn('emoji-id="555"', invites.page_emoji("pay"))
+        self.assertIn('emoji-id="103"', main.E("pay"))
+        self.assertEqual(main.btn("Pay", icon="pay").icon_custom_emoji_id, "103")
+        self.state.get_data.return_value = {"ref_slot": "share"}
+        message = main.Message(message_id=8, date=1, chat={"type": "private", "id": 42},
+                               from_user={"id": 42, "is_bot": False, "first_name": "Admin"}, text="🔗",
+                               entities=[dict(type="custom_emoji", offset=0, length=2, custom_emoji_id="777")])
+        main.CE["on"] = False
+        with patch.object(main, "answer_in", AsyncMock()):
+            await main.msg_referral_icon(message, self.state)
+        self.assertFalse(main.CE["on"])
+        self.assertEqual(invites.PAGE_EMOJIS["share"], "777")
+        self.assertEqual(invites.PAGE_EMOJIS["pay"], "555")
+        self.assertEqual(main.EMO, self.original)
+
+    async def test_reject_non_admin_and_unrelated_slots(self):
+        self.cb.from_user.id = 789
+        self.cb.data = "refpick:gift:0:0"
+        await main.cb_referral_icon(self.cb, self.state)
+        await main.msg_referral_icon(self.cb, self.state)
+        self.cb.from_user.id = 42
+        self.cb.data = "refpick:wallet:0:0"
+        await main.cb_referral_icon(self.cb, self.state)
+        self.db.set_setting.assert_not_awaited()
+        self.assertEqual(main.EMO, self.original)
+        self.assertFalse(invites.PAGE_EMOJIS)
