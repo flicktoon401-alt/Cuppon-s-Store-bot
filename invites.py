@@ -185,29 +185,6 @@ def amount(value):
     return f"{whole}.{fraction.rstrip('0').ljust(4, '0')} USDT"
 
 
-TIERS = ("₹100 or less → No bonus\n"
-         "Over ₹100, up to ₹300 → 2%\n"
-         "Over ₹300 → 3%")
-
-
-async def checkout_preview(db, user, key, total):
-    """Quote a single product order without reserving or spending the balance."""
-    if not user.get("bonus_credit") or "invite_short" not in user:
-        return "", Decimal(0)
-    quote = await db._req("POST", "/rpc/invite_credit_quote", body={
-        "p_uid": user["tg_id"], "p_charge": total, "p_key": key})
-    product = quote.get("product") or {}
-    if not product.get("key"):
-        return "Your bonus is saved until a reward product is selected.", Decimal(0)
-    if product["key"] != key:
-        return f"Your bonus applies only to {product['name']}.", Decimal(0)
-    if not quote["percent"]:
-        return "This order needs to be above ₹100 to use your bonus.", Decimal(0)
-    used = Decimal(str(quote["credit"]))
-    return (f"Bonus rate {quote['percent']}% • Estimated credit {amount(used)}\n"
-            f"Estimated payment {amount(total - used)}. Keep the full price available until checkout."), used
-
-
 def program_text(stats, balance, link):
     from html import escape
     modern = stats.get("version", 0) >= 63

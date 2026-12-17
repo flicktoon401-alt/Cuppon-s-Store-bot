@@ -699,13 +699,10 @@ async def cb_wallet(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     await state.clear()
     await cb.answer()
     bal = Decimal(str(dbuser["balance"]))
-    credit = credit_usdt(dbuser.get("bonus_credit", 0))
-    text = (f"<b>My Wallet</b>\n\nAvailable balance   <b>{both(bal, up=False)}</b>\n"
-                f"Shopping credit   <b>{credit}</b>\n\n"
-                "Open Refer &amp; Earn to see where you can use credit. Keep the full order amount available. "
-                "Credit cannot be transferred or withdrawn.")
-    if "invite_short" in dbuser:
-        text += f"\n\n<b>Automatic bonus on the selected product</b>\n{invites.TIERS}\nLimited to your available bonus."
+    text = S.render("wallet", C.BOT_NAME, balance=both(bal, up=False), usdt=usdt(bal),
+                    inr="₹" + inr((bal * RATE["inr"]).quantize(Decimal("0.01"), rounding=ROUND_DOWN)),
+                    referral=usdt(Decimal(str(dbuser.get("referral_earned") or 0))), spent=both(dbuser["total_spent"]),
+                    rate=f"1 USDT = ₹{RATE['inr'].normalize():f}", id=cb.from_user.id)
     await show(cb, text, kb(
         [sb("wallet", "add", "dep", "success")],
         [sb("wallet", "orders", "ord:0", "primary")],
@@ -1098,17 +1095,16 @@ def quote_button(uid, p, qty, total):
 
 
 async def order_review(user, p, qty):
-    note, used = "", Decimal(0)
-    if user.get("bonus_credit"):
+    # Keep the original confirmation layout while projecting the correct wallet balance.
+    used = Decimal(0)
+    if user.get("bonus_credit") and "invite_short" in user and not checkout_terms(p):
         try:
-            note, used = await invites.checkout_preview(db, user, p["key"], markup(p["price"] * qty, p["key"]))
+            quote = await db._req("POST", "/rpc/invite_credit_quote", body={
+                "p_uid": user["tg_id"], "p_charge": markup(p["price"] * qty, p["key"]), "p_key": p["key"]})
+            used = Decimal(str(quote["credit"]))
         except Exception:
             log.warning("Referral estimate temporarily unavailable")
-            note = "Your final receipt will show any bonus applied."
-    text, buttons = confirm_view(user, p, qty, used)
-    if note:
-        text += "\n\n<b>Referral bonus</b>\n" + esc(note)
-    return text, buttons
+    return confirm_view(user, p, qty, used)
 
 
 def confirm_view(user: dict, p: dict, qty: int, used=Decimal(0)):
@@ -1333,8 +1329,6 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
         track(uid, "order_completed", product_key=key, amount=charged, meta={"qty": qty, "order_id": order_id})
         summary = tidy(S.render("order_complete", C.BOT_NAME, brand=brand_tag(p), name=esc(nice(p["name"])), qty=qty, paid=both(charged),
                                 balance=(rs(new_bal, up=False) if new_bal is not None else "—"), order_id=order_id))
-        if settled["order"].get("bonus_used"):
-            summary += "\n✓ Shopping credit applied   <b>" + credit_usdt(settled["order"]["bonus_used"]) + "</b>"
         await show(
             cb,
             summary,
@@ -4774,8 +4768,7 @@ async def invite_gate(event, u, row):
     spawn(db.mark_join(u.id))
     if reward:
         with suppress(Exception):
-            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{invites.amount(reward)}</b> shopping credit"
-                                   "\nOpen your rewards to see where you can use this credit.",
+            await bot.send_message(owner, f"<b>✓ Invite verified</b>\n\n+ <b>{invites.amount(reward)}</b>",
                                    reply_markup=kb([btn("View rewards", "ref")]))
     if not reward and not row.get("invite_alias"):
         # Legacy deployments may leave a denied guest pending. Preserve shop access.
@@ -5611,9 +5604,8 @@ RT: dict = {}  # runtime overrides persisted in settings "runtime"
 
 async def referral_panel():
     setting = await db.get_setting("invite_product")
-    schedule = invites.TIERS if await db.get_setting("invite_tiers_version") == "64" else "Apply upgrade_v64.sql to enable the new rates."
     selected = json.loads(setting or "{}")
-    name = esc(selected.get("name") or "Not selected · spending paused")
+    name = esc(selected.get("name") or "Not selected")
     if setting is None:
         name = "Apply upgrade_v63.sql to enable product restrictions"
     status = "Ready" if invites_ready() else "Setup needed · check HTTPS and required chats"
@@ -5621,8 +5613,7 @@ async def referral_panel():
             f"<blockquote>Bonus per verified invite\n<b>{credit_usdt(C.INVITE_REWARD)}</b></blockquote>\n\n"
             f"Reward product   <b>{name}</b>\n\n"
             f"Verification   <b>{status}</b>\nMini App CAPTCHA → Required chats → Credit\n\n"
-            "New amounts apply to new signups. Pending invites keep their original bonus.\n\n"
-            f"<b>Bonus per eligible order</b>\n{schedule}\nLimited to available credit.")
+            "New amounts apply to new signups. Pending invites keep their original bonus.")
     return text, kb([btn("Change bonus", "refadm:edit", "primary", icon="none")],
                     [btn("Select reward product", "refadm:products:0", icon="none")],
                     [btn("Required chats", "adm_fj"), btn("View invite page", "ref")],
@@ -5652,7 +5643,7 @@ async def reward_product_picker(cb, action):
         if page < last:
             arrows.append(btn("Next", f"refadm:products:{page+1}"))
         return await show(cb, f"<b>Choose one reward product</b>   ·   {page+1}/{last+1}\n\n"
-                          + ("Only purchases of this product can use referral credit." if rows else
+                          + ("Select a product below." if rows else
                              "No products available. Publish a product first."), kb(*rows, arrows, back))
     matches = [p for p in products.values() if pkh(p["key"]) == token]
     if len(matches) != 1:
@@ -5661,7 +5652,7 @@ async def reward_product_picker(cb, action):
     product = {"key": p["key"], "name": nice(p["name"])}
     if step == "choose":
         return await show(cb, f"<b>{esc(product['name'])}</b>\n<code>{esc(p['key'])}</code>\n\n"
-                          "Apply all unspent referral credit only to this product from now on?",
+                          "Set this as the reward product?",
                           kb([btn("Confirm product", "refadm:apply:"+token, "success")],
                              [btn("Choose another", "refadm:products:0")], back))
     await db.set_setting("invite_product", json.dumps(product))

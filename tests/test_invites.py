@@ -254,18 +254,47 @@ class InviteTests(AioHTTPTestCase):
         for term in ("₹", "%", "How much bonus", "Plan", "unused credit", "Duplicate invites"):
             self.assertNotIn(term,text)
 
-    async def test_checkout_preview(self):
+    async def test_wallet_original_layout_and_customizations(self):
+        cb, state = AsyncMock(), AsyncMock()
+        cb.from_user.id = 123
+        user = {"tg_id": 123, "balance": "0.1259", "total_spent": 5, "referral_earned": "0.5",
+                "invite_short": "AA2345", "bonus_credit": "7.01"}
+        with patch.object(main, "show", AsyncMock()) as show, patch.dict(main.S.OVR, {}, clear=True):
+            for lang in ("en", *main.S.TR):
+                token = main.S.LANG.set(lang)
+                try:
+                    await main.cb_wallet(cb, user, state)
+                    text, keys = show.call_args.args[1:3]
+                    self.assertIn("0.1259 USDT", text)
+                    self.assertIn("0.50 USDT", text)
+                    self.assertIn("CC Payment", text)
+                    self.assertNotIn("7.01", text)
+                    self.assertNotIn("Automatic bonus", text)
+                    self.assertNotIn("%", text)
+                    self.assertEqual([b.callback_data for row in keys.inline_keyboard for b in row],
+                                     ["dep", "ord:0", "redeem", "shop", "home"])
+                finally:
+                    main.S.LANG.reset(token)
+            main.S.OVR["wallet"] = {"text": "My balance {usdt}", "photo": "saved-photo",
+                                    "hidden": ["redeem"], "buttons": {"add": "Top up"}}
+            await main.cb_wallet(cb, user, state)
+            text, keys, photo = show.call_args.args[1:]
+            self.assertEqual(text, "My balance 0.1259 USDT")
+            self.assertEqual(photo, "saved-photo")
+            self.assertIn("Top up", keys.inline_keyboard[0][0].text)
+            self.assertNotIn("redeem", [b.callback_data for row in keys.inline_keyboard for b in row])
+
+    async def test_no_usage_guide_in_order_or_settings(self):
         from decimal import Decimal
-        user={"tg_id":1,"bonus_credit":"0.01","invite_short":None}
-        self.db._req.return_value={"percent":3,"credit":"0.010000","product":{"key":"x","name":"X"}}
-        note, used=await invites.checkout_preview(self.db,user,"x",Decimal("4"))
-        self.assertIn("3%",note)
-        self.assertIn("3.9900 USDT",note)
-        self.assertEqual(used,Decimal("0.01"))
-        note, used=await invites.checkout_preview(self.db,user,"other",Decimal("4"))
-        self.assertEqual(used,0)
-        self.assertIn("only to X",note)
-        self.db._req.return_value["percent"]=0
-        note, used=await invites.checkout_preview(self.db,user,"x",Decimal("1"))
-        self.assertIn("above ₹100",note)
-        self.assertEqual(used,0)
+        self.db._req.return_value = {"credit": "0.06", "percent": 2}
+        self.db.get_setting.return_value = '{"name":"Plan"}'
+        user = {"tg_id": 123, "balance": 10, "bonus_credit": 1, "invite_short": "ABC234"}
+        product = {"key": "own_test", "name": "Plan", "price": Decimal("3"), "own": True}
+        with patch.object(main, "db", self.db):
+            review, _ = await main.order_review(user, product, 1)
+            admin, _ = await main.referral_panel()
+        self.assertIn("7.06 USDT", review)
+        self.assertNotIn("Referral bonus", review)
+        for text in [review, admin]:
+            for term in ["₹100", "₹300", "2%", "3%", "Estimated credit", "Bonus rate"]:
+                self.assertNotIn(term, text)

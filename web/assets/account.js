@@ -202,7 +202,6 @@ async function order(btn) {
     `<h3>${esc(o.name)} × ${o.quantity}</h3>
     <p class="muted">${esc(o.order_id)} · ${date(o.created_at)}</p>
     <div class="between"><strong>${esc(o.status.toUpperCase())}</strong>${price(o.usd, o.inr)}</div>
-    ${o.bonus_used > 0 ? `<p class="info">Shopping credit applied · ${usd(o.bonus_used)} USDT</p>` : ''}
     ${
       o.items?.length
         ? o.items

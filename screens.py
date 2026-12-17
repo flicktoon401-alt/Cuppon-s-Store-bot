@@ -254,8 +254,7 @@ REG: dict[str, dict] = {
             "{e_money} Conversion: <b>{rate}</b>\n\n"
             "<b>UPI</b> top-ups are converted once, at this rate. "
             "<b>Binance Pay</b>: send the exact USDT amount shown and it is verified automatically, then credited in full. "
-            "<b>CC Payment</b>: pay on the secure checkout page, it is verified by our server. "
-            "Verified invite credit applies automatically to eligible orders.\n\n"
+            "<b>CC Payment</b>: pay on the secure checkout page, it is verified by our server.\n\n"
             "<i>This is closed-loop shopping credit: no transfer or withdrawal.</i>"
         ),
         "buttons": {"add": ("Add Funds", "Add funds button"), "orders": ("Order History", "Orders button"),
