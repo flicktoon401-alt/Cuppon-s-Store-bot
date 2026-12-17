@@ -1,4 +1,6 @@
 begin;
+insert into settings(key,value) values('inr_per_usd','90')
+ on conflict(key) do update set value=excluded.value;
 do $$
 declare r jsonb; u bigint:=8801;
 begin
@@ -17,24 +19,25 @@ begin
  assert use_invite_credit(u,100,20,'y')=0;
  perform web_reserve_order(u,'CH1','ch1','x','X',1,100);
  r:=store_finish_order('CH1','completed',null,'["item"]',90,100);
- assert (r->'order'->>'bonus_used')::numeric=2;
- assert (r->>'balance')::numeric=402;
+ assert (r->'order'->>'bonus_used')::numeric=3;
+ assert (r->>'balance')::numeric=403;
  r:=store_finish_order('CH1','completed',null,'["item"]',90,100);
  assert not (r->>'changed')::boolean;
  perform web_reserve_order(u,'WB2','wb2','x','X',1,100);
  r:=web_finish_order('WB2','completed',null,'["item"]',10,100);
- assert (r->'order'->>'charged')::numeric=95;
+ assert (r->'order'->>'charged')::numeric=97;
  perform web_reserve_order(u,'CH3','ch3','x','X',1,100);
  perform store_finish_order('CH3','failed');
- assert (select balance=307 and total_spent=193 and bonus_credit=3 from users where tg_id=u);
- assert use_invite_credit(u,100,100,'x')=0;
+ assert (select balance=306 and total_spent=194 and bonus_credit=4 from users where tg_id=u);
+ assert use_invite_credit(u,100,100,'x')=3;
+ assert use_invite_credit(u,100,110,'x')=1;
  assert use_invite_credit(u,100,0,'x')=0;
- assert use_invite_credit(u,100,110,'x')=0;
- assert use_invite_credit(u,100,30,'x')=3;
 end $$;
 rollback;
 
 begin;
+insert into settings(key,value) values('inr_per_usd','90')
+ on conflict(key) do update set value=excluded.value;
 do $$
 declare k text; r jsonb;
 begin
@@ -47,13 +50,15 @@ begin
  insert into settings values('invite_product',jsonb_build_object('key',k,'name','Demo')::text)
  on conflict(key) do update set value=excluded.value;
  r:=stock_buy(9001,k,1,10,'CH-own','own-invite',false);
- assert (r->'order'->>'bonus_used')::numeric=.2;
- assert (r->'order'->>'charged')::numeric=9.8;
- assert (select balance=10.2 and bonus_credit=3.8 from users where tg_id=9001);
+ assert (r->'order'->>'bonus_used')::numeric=.3;
+ assert (r->'order'->>'charged')::numeric=9.7;
+ assert (select balance=10.3 and bonus_credit=3.7 from users where tg_id=9001);
 end $$;
 rollback;
 
 begin;
+insert into settings(key,value) values('inr_per_usd','90')
+ on conflict(key) do update set value=excluded.value;
 do $$
 declare x jsonb; uid bigint:=67670;
 begin
@@ -79,19 +84,55 @@ begin
  assert (select invite_risk='virtual_client' and invite_owner is null and not is_banned from users where tg_id=uid+3);
  assert (invite_stats(uid)->>'verified')::int=3;
  assert use_invite_credit(uid,4,2,'invalid')=0;
- assert use_invite_credit(uid,4,2,'valid')=.2;
+ assert use_invite_credit(uid,7,2,'valid')=.21;
  assert (select remaining=0 from invite_awards where guest=uid+1);
- assert (select remaining=.09 from invite_awards where guest=uid+4);
+ assert (select remaining=.08 from invite_awards where guest=uid+4);
  assert revoke_invite(uid+4,now()-interval '1 minute') is null;
  x:=revoke_invite(uid+4,now(),'@required');
- assert (x->>'unused')::numeric=.09;
+ assert (x->>'unused')::numeric=.08;
  assert revoke_invite(uid+4,now()) is null;
  assert verify_invite(uid+4,uid)=0;
  assert (revoke_invite(uid+1,now())->>'unused')::numeric=0;
  assert (invite_stats(uid)->>'verified')::int=1;
  assert (invite_stats(uid)->>'available')::numeric=.145;
  assert (select bonus_credit=.145 and balance=50 from users where tg_id=uid);
- assert use_invite_credit(uid,4,2,'valid')=.145;
+ assert use_invite_credit(uid,7,2,'valid')=.145;
  assert (select bonus_credit=0 from users where tg_id=uid);
+end $$;
+rollback;
+
+-- Boundary amounts are INR. Credits and stored prices are USDT.
+begin;
+do $$
+declare u bigint:=44880; code text; result jsonb;
+begin
+ assert not has_function_privilege('anon','public.invite_credit_quote(bigint,numeric,text)','execute');
+ insert into settings(key,value) values ('inr_per_usd','100'),('invite_product','{"key":"eligible","name":"Demo"}')
+ on conflict(key) do update set value=excluded.value;
+ insert into users(tg_id,balance) values(u,30);
+ insert into users(tg_id,invite_owner,invite_device,invite_reward,captcha_ok) values(u+1,u,'tiers',.5,true);
+ assert verify_invite(u+1,u)=.5;
+ code:=invite_stats(u)->>'short_code';
+ assert code ~ '^[A-HJ-NP-Z][A-HJ-NP-Z2-9]{5}$';
+ assert invite_stats(u)->>'short_code'=code;
+ assert invite_stats(u+1)->>'short_code'<>code;
+ assert (invite_credit_quote(u,1,'eligible')->>'percent')::int=0;
+ assert (invite_credit_quote(u,1.0001,'eligible')->>'percent')::int=2;
+ assert (invite_credit_quote(u,3,'eligible')->>'percent')::int=2;
+ assert (invite_credit_quote(u,3.0001,'eligible')->>'percent')::int=3;
+ assert (invite_credit_quote(u,4,'other')->>'credit')::numeric=0;
+ assert (select bonus_credit=.5 from users where tg_id=u);
+ assert use_invite_credit(u,0.99,0,'eligible')=0;
+ assert use_invite_credit(u,1,0,'eligible')=0;
+ assert use_invite_credit(u,2,0,'eligible')=.04;
+ assert use_invite_credit(u,3,3,'eligible')=.06;
+ assert use_invite_credit(u,3.0001,7,'eligible')=.090003;
+ assert use_invite_credit(u,4,null,'eligible')=.12;
+ assert use_invite_credit(u,4,1,'other')=0;
+ update settings set value='50' where key='inr_per_usd';
+ assert use_invite_credit(u,2,0,'eligible')=0;
+ assert use_invite_credit(u,4,3.99,'eligible')=.08;
+ assert use_invite_credit(u,10,0,'eligible')=.109997;
+ assert (select bonus_credit=0 and balance=30 from users where tg_id=u);
 end $$;
 rollback;

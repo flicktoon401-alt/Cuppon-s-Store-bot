@@ -23,6 +23,7 @@ PAGE = Path(__file__).with_name("verify.html")
 CODE = re.compile(r"c[0-9a-f]{32}")
 
 
+SHORT = re.compile(r"[A-HJ-NP-Z][A-HJ-NP-Z2-9]{5}")
 ALIAS = re.compile(r"[0-9A-F]{12}")
 VIRTUAL_CLIENT = re.compile(
     r"genymotion|bluestacks|noxplayer|ldplayer|vbox|virtualbox|vmware|parallels display|"
@@ -33,7 +34,12 @@ VIRTUAL_CLIENT = re.compile(
 
 def start_code(text):
     match = re.fullmatch(r"/start(?:@\w+)?\s+(?:ref_(c[0-9a-f]{32})|([0-9A-F]{12}))", text.strip())
-    return (match[1] or match[2]) if match else None
+    if match:
+        return match[1] or match[2]
+    short = re.fullmatch(r"/start(?:@\w+)?\s+([a-zA-Z0-9]{6})", text.strip())
+    if short and SHORT.fullmatch(short[1].upper()):
+        return short[1].upper()
+    return None
 
 
 def network_address(request):
@@ -76,8 +82,13 @@ def referral_signals(request, body):
 
 
 async def register(db, user, code):
-    column = "invite_alias" if ALIAS.fullmatch(code) else "invite_code"
-    if column == "invite_code" and not CODE.fullmatch(code):
+    if SHORT.fullmatch(code):
+        column = "invite_short"
+    elif ALIAS.fullmatch(code):
+        column = "invite_alias"
+    elif CODE.fullmatch(code):
+        column = "invite_code"
+    else:
         return
     sponsors = await db._req("GET", "/users", params={
         column: "eq." + code, "is_banned": "eq.false", "select": "tg_id"})
@@ -173,9 +184,33 @@ def amount(value):
     return f"{whole}.{fraction.rstrip('0').ljust(4, '0')} USDT"
 
 
+TIERS = ("₹100 or less → No bonus\n"
+         "Over ₹100, up to ₹300 → 2%\n"
+         "Over ₹300 → 3%")
+
+
+async def checkout_preview(db, user, key, total):
+    """Quote a single product order without reserving or spending the balance."""
+    if not user.get("bonus_credit") or "invite_short" not in user:
+        return "", Decimal(0)
+    quote = await db._req("POST", "/rpc/invite_credit_quote", body={
+        "p_uid": user["tg_id"], "p_charge": total, "p_key": key})
+    product = quote.get("product") or {}
+    if not product.get("key"):
+        return "Your bonus is saved until a reward product is selected.", Decimal(0)
+    if product["key"] != key:
+        return f"Your bonus applies only to {product['name']}.", Decimal(0)
+    if not quote["percent"]:
+        return "This order needs to be above ₹100 to use your bonus.", Decimal(0)
+    used = Decimal(str(quote["credit"]))
+    return (f"Bonus rate {quote['percent']}% • Estimated credit {amount(used)}\n"
+            f"Estimated payment {amount(total - used)}. Keep the full price available until checkout."), used
+
+
 def program_text(stats, balance, link):
     from html import escape
-    modern = stats.get("version") == 63
+    version = stats.get("version", 0)
+    modern = version >= 63
     product = (stats.get("product") or {}).get("name")
     if modern:
         usage = (f"Credit applies automatically to <b>{escape(product)}</b> only." if product else
@@ -186,6 +221,10 @@ def program_text(stats, balance, link):
     else:
         usage = "Credit applies automatically to eligible purchases."
         rules = "Only new accounts qualify. Each friend can earn you one reward."
+    limits = (f"\n\n{TIERS}\n\n"
+              "A ₹200 order can use ₹4 in bonus. A ₹400 order can use ₹12. "
+              "If you have less bonus, only the available amount is used. "
+              if version >= 64 else " ")
     return (
         "💰 <b>Refer &amp; Earn</b>\n"
         "Bring a friend to the store and earn USDT for your next purchase.\n\n"
@@ -197,7 +236,7 @@ def program_text(stats, balance, link):
         "1. Share your link with a new friend.\n"
         "2. They solve the Mini App CAPTCHA, join the required chats and confirm membership.\n"
         "3. Once the invite passes our checks, your balance updates automatically.\n\n"
-        f"🛍 <b>Using your rewards</b>\n{usage} Up to 5% off, subject to margin. "
+        f"🛍 <b>How much bonus can you use?</b>\n{usage}{limits}"
         "Keep the full price in your wallet for checkout.\n\n"
         f"<i>{rules}</i>"
     )

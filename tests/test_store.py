@@ -255,6 +255,21 @@ class StoreTests(AioHTTPTestCase):
         self.assertEqual(store.ctx.db.deposits, [])
         self.assertEqual((await self.get("me"))["me"]["balance_usd"], 50)
 
+    async def test_reward_preview_only_uses_selected_product(self):
+        db = AsyncMock()
+        db.get_setting.return_value='{"key":"0","name":"Test"}'
+        db._req.return_value={"percent":3,"credit":Decimal("0.12"),"product":{"key":"0","name":"Test"}}
+        account={"uid":400,"user":{"tg_id":400,"bonus_credit":"1.00","invite_short":"H7J3PM"}}
+        with patch.object(store,"_me",AsyncMock(return_value=account)),patch.object(store.ctx,"db",db):
+            other=await self.post("reward-preview",{"items":{"2":1}})
+            self.assertIn("only to Test",other["note"])
+            db._req.assert_not_awaited()
+            quote=await self.post("reward-preview",{"items":{"0":2,"2":1}})
+            self.assertIn("0.1200 USDT",quote["note"])
+            self.assertIn("3%",quote["note"])
+            self.assertEqual(db._req.call_args.args[1],"/rpc/invite_credit_quote")
+            self.assertEqual(db._req.call_args.kwargs["body"]["p_charge"],2*(await demo.products())["0"]["price"])
+
     async def test_catalog_and_routes(self):
         self.assertEqual((await self.get("config"))["name"], "Cuppon's Store")
         self.assertEqual((await self.client.get("/health")).status, 200)

@@ -109,6 +109,10 @@ async def load_markups():
         r = await db.get_setting("inr_per_usd")
         if r:
             RATE["inr"] = Decimal(r)
+        else:
+            # SQL uses the admin rate first and the deployment's configured rate otherwise.
+            with suppress(Exception):
+                await db.set_setting("invite_default_rate", C.INR_PER_USD)
         xp = await db.get_setting("extra_packs")
         if xp:
             for n_, t_ in json.loads(xp).items():
@@ -699,7 +703,9 @@ async def cb_wallet(cb: CallbackQuery, dbuser: dict, state: FSMContext):
     text = (f"<b>My Wallet</b>\n\nAvailable balance   <b>{both(bal, up=False)}</b>\n"
                 f"Shopping credit   <b>{credit}</b>\n\n"
                 "Open Refer &amp; Earn to see where you can use credit. Keep the full order amount available. "
-                "Credit covers up to 5% of eligible orders and cannot be transferred or withdrawn.")
+                "Credit cannot be transferred or withdrawn.")
+    if "invite_short" in dbuser:
+        text += f"\n\n<b>Automatic bonus on the selected product</b>\n{invites.TIERS}\nLimited to your available bonus."
     await show(cb, text, kb(
         [sb("wallet", "add", "dep", "success")],
         [sb("wallet", "orders", "ord:0", "primary")],
@@ -1004,7 +1010,7 @@ async def msg_custom_qty(m: Message, state: FSMContext, dbuser: dict):
         return await retry_prompt(m, state, _plain(S.render("qty_max", C.BOT_NAME, n=p["max"])))
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * int(v), key):
         await remember_pending(m.from_user.id, p, int(v))
-    t, k = confirm_view(dbuser, p, int(v))
+    t, k = await order_review(dbuser, p, int(v))
     await answer_in(m, state, t, k)
 
 
@@ -1091,7 +1097,21 @@ def quote_button(uid, p, qty, total):
     return "buy:" + token
 
 
-def confirm_view(user: dict, p: dict, qty: int):
+async def order_review(user, p, qty):
+    note, used = "", Decimal(0)
+    if user.get("bonus_credit"):
+        try:
+            note, used = await invites.checkout_preview(db, user, p["key"], markup(p["price"] * qty, p["key"]))
+        except Exception:
+            log.warning("Referral estimate temporarily unavailable")
+            note = "Your final receipt will show any bonus applied."
+    text, buttons = confirm_view(user, p, qty, used)
+    if note:
+        text += "\n\n<b>Referral bonus</b>\n" + esc(note)
+    return text, buttons
+
+
+def confirm_view(user: dict, p: dict, qty: int, used=Decimal(0)):
     if checkout_terms(p):
         return terms_view(p, qty, user["tg_id"])
     est = markup(p["price"] * qty, p["key"])
@@ -1099,9 +1119,7 @@ def confirm_view(user: dict, p: dict, qty: int):
     back = nav(f"pq:{p['key']}:{qty}")
     v = dict(brand=brand_tag(p), name=esc(nice(p["name"])), qty=qty, total=both(est), balance=rs(bal, up=False))
     if bal >= est:
-        text = S.render("confirm", C.BOT_NAME, after=rs(bal - est, up=False), **v)
-        if user.get("bonus_credit"):
-            text += "\n\n<b>Shopping credit</b> · Check Refer &amp; Earn for eligibility. Up to 5% off at settlement. Full balance required."
+        text = S.render("confirm", C.BOT_NAME, after=rs(bal - est + used, up=False), **v)
         k = kb([sb("confirm", "pay", quote_button(user["tg_id"], p, qty, est), "success", total=usdt(est))], back)
     else:
         text = S.render("confirm_short", C.BOT_NAME, short=rs(est - bal), **v)
@@ -1125,7 +1143,7 @@ async def cb_qty(cb: CallbackQuery, dbuser: dict, state: FSMContext):
         return
     if Decimal(str(dbuser.get("balance") or 0)) < markup(p["price"] * qty, key):
         await remember_pending(cb.from_user.id, p, qty)
-    t, k = confirm_view(dbuser, p, qty)
+    t, k = await order_review(dbuser, p, qty)
     await show(cb, t, k, KEEP)
 
 
@@ -1421,9 +1439,9 @@ async def cb_ref(cb: CallbackQuery, dbuser: dict):
     code = dbuser.get("invite_code")
     if not code or not invites_ready():
         return await show(cb, "Invitations are temporarily unavailable.", kb(nav()))
-    payload = dbuser.get("invite_alias") or "ref_" + code
-    link = f"https://t.me/{me.username}?start={payload}"
     stats = await db._req("POST", "/rpc/invite_stats", body={"p_owner": cb.from_user.id})
+    payload = stats.get("short_code") or dbuser.get("invite_alias") or "ref_" + code
+    link = f"https://t.me/{me.username}?start={payload}"
     text = invites.program_text(stats, dbuser["bonus_credit"], link)
     share = "https://t.me/share/url?" + urlencode({"url": link, "text": "Join our store with my invite"})
     return await show(cb, text, kb([btn("Share invite", url=share, style="primary")],
@@ -1452,7 +1470,7 @@ async def cb_resume_buy(cb: CallbackQuery, dbuser: dict, state: FSMContext):
         return await show(cb, S.render("unavailable", C.BOT_NAME), kb(nav("shop")))
     if info["short"] > 0:
         return await cb_dep(cb, state, fresh)
-    t, k = confirm_view(fresh, info["p"], info["qty"])
+    t, k = await order_review(fresh, info["p"], info["qty"])
     await show(cb, t, k, KEEP)
 
 
@@ -5593,6 +5611,7 @@ RT: dict = {}  # runtime overrides persisted in settings "runtime"
 
 async def referral_panel():
     setting = await db.get_setting("invite_product")
+    schedule = invites.TIERS if await db.get_setting("invite_tiers_version") == "64" else "Apply upgrade_v64.sql to enable the new rates."
     selected = json.loads(setting or "{}")
     name = esc(selected.get("name") or "Not selected · spending paused")
     if setting is None:
@@ -5603,7 +5622,7 @@ async def referral_panel():
             f"Reward product   <b>{name}</b>\n\n"
             f"Verification   <b>{status}</b>\nMini App CAPTCHA → Required chats → Credit\n\n"
             "New amounts apply to new signups. Pending invites keep their original bonus.\n\n"
-            "<b>Checkout limits</b>\nUp to 5% of the order and 20% of gross profit.")
+            f"<b>Bonus per eligible order</b>\n{schedule}\nLimited to available credit.")
     return text, kb([btn("Change bonus", "refadm:edit", "primary", icon="none")],
                     [btn("Select reward product", "refadm:products:0", icon="none")],
                     [btn("Required chats", "adm_fj"), btn("View invite page", "ref")],

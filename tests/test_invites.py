@@ -215,3 +215,44 @@ class InviteTests(AioHTTPTestCase):
             keyboard=bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard
             self.assertTrue(any(btn.callback_data=="shop" for row in keyboard for btn in row))
             self.assertFalse(any("USDT" in btn.text for row in keyboard for btn in row if btn.callback_data=="ref"))
+
+    async def test_v64_link_and_rates(self):
+        code = "H7J3PM"
+        self.assertEqual(invites.start_code("/start "+code.lower()),code)
+        self.assertEqual(invites.start_code("/start ref_c"+"a"*32),"c"+"a"*32)
+        self.assertIsNone(invites.start_code("/start 123456"))
+        self.db._req.return_value=[{"tg_id":123}]
+        await invites.register(self.db,SimpleNamespace(id=19),code)
+        self.assertEqual(self.db._req.await_args_list[0].kwargs["params"]["invite_short"],"eq."+code)
+        cb = AsyncMock()
+        cb.from_user.id = 123
+        cb.bot.me.return_value = SimpleNamespace(username="store")
+        user = {"invite_code":"c"+"a"*32,"invite_alias":"ABCDEF123456","bonus_credit":1}
+        self.db._req.return_value={"version":64,"short_code":code,"verified":7,"product":{"name":"Plan"}}
+        with patch.object(main,"db",self.db), patch.object(main,"show",AsyncMock()) as show, patch.object(main,"invites_ready",return_value=True):
+            await main.cb_ref(cb,user)
+        text,keys=show.call_args.args[1:3]
+        link="https://t.me/store?start="+code
+        self.assertIn(link,text)
+        self.assertIn(link, [b.copy_text.text for row in keys.inline_keyboard for b in row if b.copy_text])
+        self.assertNotIn(user["invite_alias"],text)
+        for term in ("₹100","₹300","2%","3%","₹200","₹400","USDT"):
+            self.assertIn(term,text)
+        for term in ("5%","margin","profit"):
+            self.assertNotIn(term,text)
+
+    async def test_checkout_preview(self):
+        from decimal import Decimal
+        user={"tg_id":1,"bonus_credit":"0.01","invite_short":None}
+        self.db._req.return_value={"percent":3,"credit":"0.010000","product":{"key":"x","name":"X"}}
+        note, used=await invites.checkout_preview(self.db,user,"x",Decimal("4"))
+        self.assertIn("3%",note)
+        self.assertIn("3.9900 USDT",note)
+        self.assertEqual(used,Decimal("0.01"))
+        note, used=await invites.checkout_preview(self.db,user,"other",Decimal("4"))
+        self.assertEqual(used,0)
+        self.assertIn("only to X",note)
+        self.db._req.return_value["percent"]=0
+        note, used=await invites.checkout_preview(self.db,user,"x",Decimal("1"))
+        self.assertIn("above ₹100",note)
+        self.assertEqual(used,0)

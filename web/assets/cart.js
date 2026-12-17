@@ -138,6 +138,19 @@ async function review() {
   if (!lines.length || invalid(lines)) return openCart();
   const amount = total(lines),
     short = Math.round((amount - me.balance_usd) * 1e6) / 1e6;
+  let rewards = '';
+  if (me.bonus_credit > 0) {
+    try {
+      const quote = await api('/reward-preview', { items: Object.fromEntries(lines) });
+      if (quote.note) {
+        rewards = `<div class="info"><strong>Referral bonus · ${usd(me.bonus_credit)} USDT available</strong>
+          <br>${esc(quote.note).replaceAll('\n', '<br>')}<br>${esc(quote.tiers).replaceAll('\n', '<br>')}</div>`;
+      }
+    } catch {
+      rewards = '<p class="info">Bonus estimate unavailable. Your receipt will show the credit used.</p>';
+    }
+    if (version !== current()) return;
+  }
   panel(
     'Review checkout',
     `<div>${lines
@@ -148,7 +161,7 @@ async function review() {
       .join('')}</div>
     <div class="summary"><div class="between"><span>Wallet balance</span><strong>${usd(me.balance_usd)} USDT</strong></div>
     <div class="between"><span>Total</span>${price(amount)}</div></div>
-    ${me.bonus_credit > 0 ? `<p class="info">Shopping credit · ${usd(me.bonus_credit)} USDT available. See Refer &amp; Earn in Telegram for the eligible product. Up to 5% applies at settlement. Keep the full total available.</p>` : ''}
+    ${rewards}
     ${
       short > 0
         ? `<div class="info">Add at least ${usd(short)} USDT (about ${rupees(Math.ceil(short * state.rate))}) to complete your purchase.</div>
@@ -167,7 +180,8 @@ async function pay(lines, uid) {
   dialog.dataset.busy = '1';
   button.disabled = true;
   $('.panel-top button').disabled = true;
-  let completed = 0,
+  let creditUsed = 0,
+    completed = 0,
     pending = 0;
   try {
     for (const [key, q] of lines) {
@@ -179,8 +193,10 @@ async function pay(lines, uid) {
         wallet_id: uid,
         ref: reference(key, q),
       });
-      if (response.order.status === 'completed') completed++;
-      else pending++;
+      if (response.order.status === 'completed') {
+        completed++;
+        creditUsed += Number(response.order.bonus_used || 0);
+      } else pending++;
       setUser({ ...state.me, balance_usd: response.balance_usd, balance_inr: response.balance_inr });
       cart.delete(key);
       refs.delete(key);
@@ -191,6 +207,7 @@ async function pay(lines, uid) {
       `
       <div class="stack center"><div class="well">${icon(pending ? 'clock' : 'package-check')}</div>
       <p>${pending ? 'Some items are being checked. Follow their status in My orders and avoid placing them again.' : 'Your delivery is ready in My orders.'}</p></div>
+      ${creditUsed > 0 ? `<p class="info">Referral bonus applied · ${usd(creditUsed)} USDT</p>` : ''}
       <button class="primary wide" data-act="orders">View my orders</button>
       <button class="text" data-act="close">Continue shopping</button>`,
     );

@@ -39,7 +39,7 @@ See **CCPAYMENT_SETUP.md** for the full step-by-step guide.
 Add Funds order: **UPI (INR) -> CCPayment · USDT**.
 
 ### Referral
-See [V63 referral setup](V63.md) for the migration and required chats. In Admin → Referral bonus, set the USDT amount and select the one product that accepts reward credit.
+See [V64 setup](V64.md) for six-character codes and bonus rules. Eligible orders over ₹100 use 2% and orders over ₹300 use 3%, capped by the available bonus. In Admin → Referral bonus, set the USDT amount and select the one product that accepts reward credit.
 
 ### Per-product markup
 `/setmarkup gemini_link 35` · `/delmarkup gemini_link` · `/markups`

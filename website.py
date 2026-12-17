@@ -37,6 +37,7 @@ import httpx
 from aiohttp import web
 
 import bonus
+import invites
 from bestsellers import Bestsellers
 import config as C
 import stock
@@ -918,6 +919,35 @@ async def _receipt(uid, row, balance=None):
     )
 
 
+async def h_reward_preview(request):
+    """Use the same single-product total and SQL quote as Telegram. No balance is reserved."""
+    me = await _me(request)
+    _limit(f"reward-preview:{me['uid']}", 30, 60)
+    user = me["user"]
+    if not user.get("bonus_credit") or "invite_short" not in user:
+        return _json({"ok": True, "note": ""})
+    items = (await _body(request)).get("items")
+    if not isinstance(items, dict):
+        raise WErr(422, "Invalid cart.")
+    selected = json.loads(await ctx.db.get_setting("invite_product") or "{}")
+    key = selected.get("key")
+    qty = items.get(key)
+    if not key:
+        note = "Credit saved until the store selects a reward product."
+    elif qty is None:
+        note = f"Credit applies only to {selected['name']}."
+    elif type(qty) is not int or qty < 1:
+        raise WErr(422, "Invalid quantity.")
+    else:
+        p = await stock.lookup(ctx.db, ctx.get_products, key, force=False)
+        if not p or qty > ctx.qty_limit(p):
+            raise WErr(409, "Review the quantity of the reward product.")
+        price = ctx.markup(p["price"] * qty, key)
+        preview, _ = await invites.checkout_preview(ctx.db, user, key, price)
+        note = f"{selected['name']} × {qty} · {preview}"
+    return _json({"ok": True, "note": note, "tiers": invites.TIERS})
+
+
 async def h_buy(request):
     me = await _me(request)
     uid = me["uid"]
@@ -1374,6 +1404,7 @@ def setup(app: web.Application, **deps):
         ("/tg-login", h_tg_login),
         ("/link-telegram", h_link_tg),
         ("/logout", h_logout),
+        ("/reward-preview", h_reward_preview),
         ("/buy", h_buy),
         ("/deposit", h_deposit),
         ("/binance", h_binance),
