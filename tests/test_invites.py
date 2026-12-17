@@ -139,7 +139,7 @@ class InviteTests(AioHTTPTestCase):
         stats={"verified":5,"version":63,"available":"0.02","product":{"name":"A & B"}}
         with patch.object(main.C,"INVITE_REWARD","0.145"):
             text=invites.program_text(stats,0,"https://t.me/shop?start="+code)
-        for expected in ["0.1450 USDT","0.0200 USDT","Active referrals","A &amp; B",code,"unused credit"]:
+        for expected in ["0.1450 USDT","0.0200 USDT","Active referrals",code,"How to earn"]:
             self.assertIn(expected,text)
         self.assertNotIn("₹",text)
 
@@ -216,7 +216,19 @@ class InviteTests(AioHTTPTestCase):
             self.assertTrue(any(btn.callback_data=="shop" for row in keyboard for btn in row))
             self.assertFalse(any("USDT" in btn.text for row in keyboard for btn in row if btn.callback_data=="ref"))
 
-    async def test_v64_link_and_rates(self):
+    def test_referral_premium_emoji_and_fallback(self):
+        slots = ("money", "gift", "pay", "group", "share", "star")
+        icons = {slot: str(i) for i, slot in enumerate(slots, 100)}
+        with patch.dict(main.EMO, icons, clear=True), patch.dict(main.CE, {"on": True}), patch.dict(main.T.FALLBACK):
+            text = invites.program_text({"verified": 0, "version": 64}, 0, "https://t.me/store?start=ABC234")
+            for slot, emoji_id in icons.items():
+                self.assertIn(f'<tg-emoji emoji-id="{emoji_id}">{main.T.GLYPH[slot]}</tg-emoji>', text)
+            main.CE["on"] = False
+            plain = invites.program_text({"verified": 0, "version": 64}, 0, "https://t.me/store?start=ABC234")
+            self.assertNotIn("<tg-emoji", plain)
+            self.assertIn("⭐ <b>How to earn</b>", plain)
+
+    async def test_v64_link_and_earning_steps(self):
         code = "H7J3PM"
         self.assertEqual(invites.start_code("/start "+code.lower()),code)
         self.assertEqual(invites.start_code("/start ref_c"+"a"*32),"c"+"a"*32)
@@ -236,9 +248,10 @@ class InviteTests(AioHTTPTestCase):
         self.assertIn(link,text)
         self.assertIn(link, [b.copy_text.text for row in keys.inline_keyboard for b in row if b.copy_text])
         self.assertNotIn(user["invite_alias"],text)
-        for term in ("₹100","₹300","2%","3%","₹200","₹400","USDT"):
+        for term in ("How to earn", "CAPTCHA", "USDT", "Active referrals"):
             self.assertIn(term,text)
-        for term in ("5%","margin","profit"):
+        self.assertTrue(text.endswith("3. Once the invite passes our checks, your balance updates automatically."))
+        for term in ("₹", "%", "How much bonus", "Plan", "unused credit", "Duplicate invites"):
             self.assertNotIn(term,text)
 
     async def test_checkout_preview(self):

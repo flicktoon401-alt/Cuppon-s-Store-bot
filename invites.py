@@ -18,6 +18,7 @@ from aiohttp import web
 from PIL import Image, ImageDraw, ImageFont
 
 import config as C
+from theme import E
 
 PAGE = Path(__file__).with_name("verify.html")
 CODE = re.compile(r"c[0-9a-f]{32}")
@@ -209,34 +210,16 @@ async def checkout_preview(db, user, key, total):
 
 def program_text(stats, balance, link):
     from html import escape
-    version = stats.get("version", 0)
-    modern = version >= 63
-    product = (stats.get("product") or {}).get("name")
-    if modern:
-        usage = (f"Credit applies automatically to <b>{escape(product)}</b> only." if product else
-                 "Credit stays in your balance until the store selects a reward product.")
-        rules = ("Duplicate invites and flagged browser, emulator or network activity earn no credit. "
-                 "Friends can still shop.\n\n"
-                 "If a friend leaves a required chat, only the unused credit from their invite is removed.")
-    else:
-        usage = "Credit applies automatically to eligible purchases."
-        rules = "Only new accounts qualify. Each friend can earn you one reward."
-    limits = (f"\n\n{TIERS}\n\n"
-              "A ₹200 order can use ₹4 in bonus. A ₹400 order can use ₹12. "
-              "If you have less bonus, only the available amount is used. "
-              if version >= 64 else " ")
+    modern = stats.get("version", 0) >= 63
     return (
-        "💰 <b>Refer &amp; Earn</b>\n"
+        f"{E('money')} <b>Refer &amp; Earn</b>\n"
         "Bring a friend to the store and earn USDT for your next purchase.\n\n"
-        f"<blockquote>🎁 Per verified invite   <b>{amount(C.INVITE_REWARD)}</b>\n"
-        f"💳 Reward balance   <b>{amount(stats.get('available', balance))}</b>\n"
-        f"👥 {'Active' if modern else 'Verified'} referrals   <b>{stats['verified']}</b></blockquote>\n\n"
-        f"🔗 <b>Your invite link</b>\n<code>{escape(link)}</code>\n\n"
-        "⭐ <b>How to earn</b>\n"
+        f"<blockquote>{E('gift')} Per verified invite   <b>{amount(C.INVITE_REWARD)}</b>\n"
+        f"{E('pay')} Reward balance   <b>{amount(stats.get('available', balance))}</b>\n"
+        f"{E('group')} {'Active' if modern else 'Verified'} referrals   <b>{stats['verified']}</b></blockquote>\n\n"
+        f"{E('share')} <b>Your invite link</b>\n<code>{escape(link)}</code>\n\n"
+        f"{E('star')} <b>How to earn</b>\n"
         "1. Share your link with a new friend.\n"
         "2. They solve the Mini App CAPTCHA, join the required chats and confirm membership.\n"
-        "3. Once the invite passes our checks, your balance updates automatically.\n\n"
-        f"🛍 <b>How much bonus can you use?</b>\n{usage}{limits}"
-        "Keep the full price in your wallet for checkout.\n\n"
-        f"<i>{rules}</i>"
+        "3. Once the invite passes our checks, your balance updates automatically."
     )
