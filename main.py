@@ -81,7 +81,7 @@ USER_LANG: dict[int, str] = {}   # uid -> language code (fallback when the users
 ALERTS_OFF: dict[int, bool] = {}  # uid -> alerts muted (filled by the middleware on every update)
 _lang_warn = {"t": 0.0}
 MARKUPS: dict[str, Decimal] = {}
-HOWTO: dict[str, str] = {}  # product key -> "how to use" text (HTML), sent to the buyer after delivery (persisted in settings "howto")
+HOWTO: dict[str, str] = {}  # product key -> "how to use" text (HTML), persisted in settings "howto"
 CATCFG: dict = {"hidden": [], "rename": {}}  # shop category buttons: hidden names + display names (persisted in settings "cat_cfg")
 
 
@@ -1189,7 +1189,7 @@ def items_file(order_id: str, items, raw=False) -> BufferedInputFile:
 
 
 async def send_howto(bot: Bot, uid: int, key: str | None):
-    """The product's 'how to use' guide (set by the admin with /sethowto), sent as its own message right after the items."""
+    """Send the admin a preview of the saved guide."""
     text = HOWTO.get(key or "")
     if not text:
         return
@@ -1199,23 +1199,35 @@ async def send_howto(bot: Bot, uid: int, key: str | None):
         log.exception("howto send failed for %s", key)
 
 
-async def deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True, key: str | None = None):
-    await _deliver(bot, uid, order_id, name, items, fx, raw=stock.local(key))
-    await send_howto(bot, uid, key)
+async def delivery_terms(key: str | None) -> str:
+    """Read the current checkout text, including descriptions of paused products."""
+    if not stock.local(key):
+        return HOWTO.get(key) or ""
+    rows = await stock.listings(db, key, admin=True)
+    return checkout_terms({"key": key, "own": True, "raw": rows[0] if rows else {}})
 
 
-async def _deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True, raw=False):
+async def deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx: bool = True,
+                  key: str | None = None, terms: str | None = None):
+    if terms is None:
+        try:
+            terms = await delivery_terms(key)
+        except Exception:
+            # A failed lookup must never prevent item delivery. Allow a retry via Details.
+            log.exception("Could not check delivery terms for %s", key)
+    markup = kb([btn("Details", f"od:{order_id}", icon="none")]) if terms != "" else None
+    raw = stock.local(key)
     block = items_block(items, raw)
     n = len(items)
     head = S.render("delivered", C.BOT_NAME, name=f"{brand_tag(order_product(None, name))} {esc(nice(name))}".strip(), qty=(f" × {n}" if n > 1 else ""), order_id=order_id)
     if n <= 10 and len(block) + len(head) < 3600:
         text = f"{head}\n\n{block}"
         if fx and C.WELCOME_FX:
-            await send_fx(bot, uid, text, FX_PARTY)
+            await send_fx(bot, uid, text, FX_PARTY, reply_markup=markup)
         else:
-            await bot.send_message(uid, text)
+            await bot.send_message(uid, text, reply_markup=markup)
     else:
-        await bot.send_document(uid, items_file(order_id, items, raw), caption=head)
+        await bot.send_document(uid, items_file(order_id, items, raw), caption=head, reply_markup=markup)
 
 
 API_ERR_TEXT = {
@@ -1338,7 +1350,7 @@ async def cb_buy(cb: CallbackQuery, dbuser: dict):
         spawn(celebrate(cb.bot, uid, "party"))  # big animated premium emoji, gone after a few seconds
         spawn(feed.purchase(cb.from_user.first_name or cb.from_user.username or "User", p, qty, charged))  # group feed: "New Purchase!"
         try:
-            await deliver(cb.bot, uid, order_id, p["name"], items, key=p["key"])
+            await deliver(cb.bot, uid, order_id, p["name"], items, key=key, terms=terms)
         except Exception:
             log.exception("deliver failed")
             await cb.bot.send_message(uid, f"{E('warning')} Delivery message failed. Open Orders to get your items.")
@@ -1411,6 +1423,25 @@ async def cb_order(cb: CallbackQuery):
         rows.append([ssupport("order", "support")])
     rows.append(nav("ord:0"))
     await show(cb, text, kb(*rows))
+
+
+@router.callback_query(F.data.startswith("od:"))
+async def cb_delivery_details(cb: CallbackQuery):
+    order = await _own_order(cb, cb.data[3:])
+    if not order:
+        return
+    if order["status"] != "completed":
+        return await cb.answer("No details available.", show_alert=True)
+    try:
+        terms = await delivery_terms(order.get("product_key"))
+    except Exception:
+        log.exception("Could not load details for order %s", order["order_id"])
+        return await cb.answer("Could not load details. Please try again.", show_alert=True)
+    if not terms:
+        return await cb.answer("No details available.", show_alert=True)
+    await cb.answer()
+    await cb.bot.send_message(cb.from_user.id, f"\U0001F4CB <b>Terms of Service</b>\n\n{terms}",
+                              disable_web_page_preview=True)
 
 
 @router.callback_query(F.data.startswith("of:"))
@@ -2561,7 +2592,7 @@ ADMIN_HELP = (
     "/addbal &lt;id&gt; &lt;amount&gt; · /deduct &lt;id&gt; &lt;amount&gt;\n"
     "/user &lt;id&gt; · /ban &lt;id&gt; · /unban &lt;id&gt;\n"
     "/setmarkup &lt;product_key&gt; &lt;percent&gt; · /delmarkup &lt;key&gt; · /markups\n"
-    "/sethowto &lt;product_key&gt; &lt;text&gt; · /delhowto &lt;key&gt; · /howtos (how-to-use guide sent after purchase)\n"
+    "/sethowto &lt;product_key&gt; &lt;text&gt; · /delhowto &lt;key&gt; · /howtos (guide available via Details after purchase)\n"
     "/bonus (deposit bonus panel with buttons)\n/setrate &lt;inr_per_usd&gt; · /confirmupi &lt;ref&gt; &lt;utr&gt; · /ccdebug (CCPayment status) · /ccrescan (lost crypto deposit) · /bpdebug (Binance Pay history) · /forcejoin (channels: /fjadd /fjname /fjdel) · /bpmark &lt;order_id&gt; &lt;user_id&gt; &lt;amt&gt; (mark manually credited)\n"
     "/apiban &lt;id&gt; · /apiunban &lt;id&gt; · /apirevoke &lt;id&gt; · /apistats (reseller API)\n"
     "/broadcast &lt;html text&gt; · /broadcast segment:&lt;key&gt; &lt;text&gt;\n"
@@ -3101,7 +3132,7 @@ async def howto_list_view(page: int = 0, note: str = ""):
     if pg:
         rows.append(pg)
     rows.append(nav("adm"))
-    text = ((f"{note}\n\n" if note else "") + f"\U0001F4D6 <b>How-to guides</b>\nPick a product to add or edit its guide. Buyers see it as <b>How to Use</b> on the product page, as <b>Terms of Service</b> before paying, and after delivery. Premium emoji are kept.\n"
+    text = ((f"{note}\n\n" if note else "") + f"\U0001F4D6 <b>How-to guides</b>\nPick a product to add or edit its guide. Buyers see it as <b>How to Use</b> on the product page, as <b>Terms of Service</b> before paying, and under <b>Details</b> on the delivery message. Premium emoji are kept.\n"
             f"<blockquote>✓ = guide set  ·  {len(HOWTO)} of {len(prods)} products</blockquote>"
             + ("" if prods else "\n\nNo products loaded right now."))
     return text, kb(*rows)
@@ -3186,7 +3217,7 @@ async def msg_ht(m: Message, state: FSMContext):
         await _save_howto()
         emo = (f"{n_emoji} premium emoji kept." if n_emoji else
                "No premium emoji found in your message, so plain emoji are used. Send the guide from a Telegram Premium account to keep them.")
-        t, k = howto_item_view(key, (await _ht_catalog()).get(key), f"{E('success')} <b>Saved</b>. Shown on the product page, before payment and after delivery.\n{emo}")
+        t, k = howto_item_view(key, (await _ht_catalog()).get(key), f"{E('success')} <b>Saved</b>. Shown on the product page, before payment and under <b>Details</b> on the delivery message.\n{emo}")
         await answer_in(m, state, t, k)
     except Exception as e:
         log.exception("howto save failed")
@@ -4279,7 +4310,7 @@ async def cmd_sethowto(m: Message, command: CommandObject):
     HOWTO[key] = text
     await _save_howto()
     known = key in _cache["data"] or stock.local(key)
-    await m.answer(f"{E('success')} Saved for <code>{esc(key)}</code>. Buyers see it on the product page (How to Use), before paying (Terms of Service) and after delivery (above is the preview). Premium emoji kept: {n_emoji}."
+    await m.answer(f"{E('success')} Saved for <code>{esc(key)}</code>. Buyers see it on the product page (How to Use), before paying (Terms of Service) and under <b>Details</b> on the delivery message (above is the preview). Premium emoji kept: {n_emoji}."
                    + ("" if known else "\n<i>Note: this key is not in the current catalog. Check it with /markups.</i>"))
 
 

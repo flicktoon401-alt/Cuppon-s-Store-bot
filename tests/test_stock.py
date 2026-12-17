@@ -180,6 +180,69 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(main.deliver.await_args.args[4], [ENTRY])
             self.assertEqual(sum(c.args[1] == "/rpc/stock_buy" for c in self.db._req.await_args_list), 1)
 
+    async def test_purchase_sends_terms_only_on_details_tap(self):
+        p = (await stock.catalog(self.db))[KEY]
+        user = SimpleNamespace(id=934, first_name="Test", username="test")
+        cb = SimpleNamespace(from_user=user, answer=AsyncMock(), bot=AsyncMock())
+        with patch.multiple(main, db=self.db, show=AsyncMock(), track=Mock(), spawn=close_task), \
+                patch.dict(main.HOWTO, {KEY: "<b>Use once</b>"}), patch.object(main.C, "WELCOME_FX", True):
+            cb.data = main.quote_button(user.id, p, 1, PRICE)
+            await main.cb_buy(cb, {"balance": 10})
+            cb.bot.send_message.assert_awaited_once()
+            delivery = cb.bot.send_message.await_args
+            self.assertIn("A1|x &amp; &lt;test&gt;", delivery.args[1])
+            self.assertNotIn("Use once", delivery.args[1])
+            button = delivery.kwargs["reply_markup"].inline_keyboard[0][0]
+            self.assertEqual(button.text, "Details")
+            self.assertLessEqual(len(button.callback_data.encode()), 64)
+            order_id = next(c.kwargs["body"]["p_id"] for c in self.db._req.await_args_list
+                            if c.args[1] == "/rpc/stock_buy")
+            self.db.get_order.return_value = dict(order_id=order_id, tg_id=user.id, product_key=KEY, status="completed")
+            cb.data = button.callback_data
+            await main.cb_delivery_details(cb)
+            self.db.get_order.assert_awaited_once_with(order_id)
+            self.assertEqual(cb.bot.send_message.await_count, 2)
+            uid, text = cb.bot.send_message.await_args.args
+            self.assertEqual(uid, user.id)
+            self.assertIn(main.checkout_terms(p), text)
+            self.assertNotIn("Pay Now", text)
+            cb.bot.edit_message_text.assert_not_awaited()
+
+    async def test_redelivery_document_with_description_only(self):
+        cb = SimpleNamespace(from_user=SimpleNamespace(id=321), answer=AsyncMock(), bot=AsyncMock(), data="of:CH1")
+        self.db.get_order.return_value = dict(order_id="CH1", tg_id=321, product_key=KEY, status="completed",
+                                              product_name="Test", items=[ENTRY] * 11)
+        with patch.object(main, "db", self.db), patch.dict(main.HOWTO, {}, clear=True):
+            await main.cb_order_file(cb)
+            cb.bot.send_message.assert_not_awaited()
+            cb.bot.send_document.assert_awaited_once()
+            button = cb.bot.send_document.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+            self.assertEqual(button.text, "Details")
+            cb.data = button.callback_data
+            await main.cb_delivery_details(cb)
+            self.assertIn("30 &lt;days&gt; &amp; support", cb.bot.send_message.await_args.args[1])
+
+    async def test_supplier_details_require_completed_order_and_owner(self):
+        cb = SimpleNamespace(from_user=SimpleNamespace(id=321), answer=AsyncMock(), bot=AsyncMock())
+        with patch.object(main, "db", self.db), patch.dict(main.HOWTO, {"external": "Guide"}, clear=True):
+            await main.deliver(cb.bot, 321, "CH1", "Test", ["code"], fx=False, key="external")
+            cb.bot.send_message.assert_awaited_once()
+            cb.data = cb.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+            for uid, status in [(111, "completed"), (321, "pending")]:
+                self.db.get_order.return_value = dict(tg_id=uid, product_key="external", status=status)
+                await main.cb_delivery_details(cb)
+                self.assertTrue(cb.answer.await_args.kwargs["show_alert"])
+            cb.bot.send_message.assert_awaited_once()
+            self.db.get_order.return_value["status"] = "completed"
+            await main.cb_delivery_details(cb)
+            self.assertIn("Guide", cb.bot.send_message.await_args.args[1])
+            main.HOWTO.clear()
+            await main.cb_delivery_details(cb)
+            self.assertEqual(cb.bot.send_message.await_count, 2)
+            await main.deliver(cb.bot, 321, "CH2", "Test", ["code"], fx=False, key="external")
+            self.assertIsNone(cb.bot.send_message.await_args.kwargs.get("reply_markup"))
+            self.db._req.assert_not_awaited()
+
     async def test_website_local_receipt_and_conflict(self):
         supplier, products = AsyncMock(), AsyncMock()
         with patch.multiple(site.ctx, db=self.db, supplier=supplier, get_products=products, markup=main.markup,
