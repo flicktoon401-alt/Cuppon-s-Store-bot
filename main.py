@@ -35,6 +35,7 @@ from aiogram.types import InlineKeyboardButton, ChatMemberUpdated
 import stock_admin
 import bonus
 import feed
+import group_cleanup
 import offer
 import resellerapi as RA
 import website as WEB
@@ -444,6 +445,8 @@ class UserMW(BaseMiddleware):
         u = data.get("event_from_user")
         S.LANG.set("en")
         if isinstance(event, Message) and event.chat.type != "private":
+            if event.chat.type == "supergroup" and event.chat.id == join_chat() and C.CLEAN_GROUP_JOINS:
+                group_cleanup.schedule(event, db, spawn, lambda: C.CLEAN_GROUP_JOINS and join_chat() == event.chat.id)
             # clean "X joined / left / pinned a message" service lines (needs: bot is admin with Delete messages)
             if C.CLEAN_GROUP_JOINS and (event.new_chat_members or event.left_chat_member or event.pinned_message):
                 try:
