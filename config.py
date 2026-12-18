@@ -86,7 +86,7 @@ ALERT_STOCK = True    # v27: "Stock Alert!" DM (+N added, total available) with 
 ALERT_STOCK_MIN = Decimal("1")        # v27: send a stock alert only when stock grew by at least this much
 ALERT_STOCK_COOLDOWN = Decimal("15")  # v27: minutes between stock alerts of the SAME product (extra stock adds up meanwhile)
 FORCE_JOIN = False    # v37: users MUST be in the group before they can use the bot (Admin -> Settings -> Force join)
-CLEAN_GROUP_JOINS = True  # delete "X joined / left / pinned a message" service lines in the group
+CLEAN_GROUP_JOINS = True  # Only self-joins and voluntary leaves in the feed group
 JOIN_NUDGE = True     # v27: ask users who are not in the community group to join (1 min after /start for new users)
 JOIN_REMIND_OLD = True  # v27: also send the reminder once to existing users who have not joined
 JOIN_DELAY = Decimal("1")  # v27: minutes after the first /start before a NEW user gets the join message
@@ -118,7 +118,7 @@ RUNTIME = {
     "ALERT_STOCK_MIN": ("dec", "Stock alert: min increase", "Only alert when stock grew by at least this many items"),
     "ALERT_STOCK_COOLDOWN": ("dec", "Stock alert: cooldown (min)", "Minutes between alerts of the same product"),
     "FORCE_JOIN": ("flag", "Force join (must join group)", "Users cannot use the bot until they join the group. Group = the one set with /setfeed"),
-    "CLEAN_GROUP_JOINS": ("flag", "Clean group join/leave messages", "Bot deletes \"X joined the group\", \"X left\" and \"pinned a message\" lines (bot must be group admin with Delete messages)"),
+    "CLEAN_GROUP_JOINS": ("flag", "Clean group join/leave messages", "Only delete notices when someone joins or leaves the feed group themselves. Requires Delete Messages permission."),
     "JOIN_NUDGE": ("flag", "Join-group message", "Ask users who are not in the group to join (new users: after the delay)"),
     "JOIN_REMIND_OLD": ("flag", "Join-group reminder (old users)", "Send the reminder once to existing users who have not joined"),
     "JOIN_DELAY": ("dec", "Join message delay (min)", "Minutes after /start before a new user gets the join message"),

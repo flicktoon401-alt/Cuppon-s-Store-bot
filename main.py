@@ -445,17 +445,15 @@ class UserMW(BaseMiddleware):
         u = data.get("event_from_user")
         S.LANG.set("en")
         if isinstance(event, Message) and event.chat.type != "private":
-            if event.chat.type == "supergroup" and event.chat.id == join_chat() and C.CLEAN_GROUP_JOINS:
-                group_cleanup.schedule(event, db, spawn, lambda: C.CLEAN_GROUP_JOINS and join_chat() == event.chat.id)
-            # clean "X joined / left / pinned a message" service lines (needs: bot is admin with Delete messages)
-            if C.CLEAN_GROUP_JOINS and (event.new_chat_members or event.left_chat_member or event.pinned_message):
+            if event.chat.type in ("group", "supergroup") and event.chat.id == join_chat() and C.CLEAN_GROUP_JOINS:
+                if event.chat.type == "supergroup":
+                    group_cleanup.schedule(event, db, spawn, lambda: C.CLEAN_GROUP_JOINS and join_chat() == event.chat.id)
                 try:
-                    await event.delete()
+                    await group_cleanup.clean_live(event)
                 except Exception as ex:
                     if time.time() - _clean_warn["t"] > 3600:
                         _clean_warn["t"] = time.time()
                         log.warning("group clean failed (make the bot admin with Delete messages): %s", ex)
-                return
             # the bot now lives in your feed group: ignore group chatter, except an admin's /setfeed
             if u and is_admin(u.id) and (event.text or "").startswith("/setfeed"):
                 return await handler(event, data)
@@ -6062,6 +6060,7 @@ def main():
     bot = Bot(C.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = build_dp()
     bot.session.middleware(T.PremiumEmojiMW())
+    bot.session.middleware(group_cleanup.protect_group_messages)
 
     if not C.BASE_URL:
         log.info("No WEBHOOK_BASE_URL / RENDER_EXTERNAL_URL → polling mode")

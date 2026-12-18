@@ -20,18 +20,50 @@ class CleanupTests(unittest.IsolatedAsyncioTestCase):
         clean._next_run.clear()
 
     async def test_only_requested_membership_events_in_this_group(self):
-        messages = [t.MessageService(id=i, peer_id=self.peer, action=action)
+        messages = [t.MessageService(id=i, peer_id=self.peer, action=action, from_id=t.PeerUser(i))
                     for i, action in enumerate([
                         t.MessageActionChatJoinedByLink(2), t.MessageActionChatAddUser([2]),
                         t.MessageActionChatDeleteUser(3), t.MessageActionChatJoinedByRequest(),
                         t.MessageActionPinMessage(), t.MessageActionChatEditTitle("new")], 1)]
         messages += [t.Message(id=7, peer_id=self.peer, message="A left the group"),
                      t.MessageEmpty(id=8, peer_id=self.peer),
-                     t.MessageService(id=9, peer_id=t.PeerChannel(22), action=t.MessageActionChatAddUser([1])),
-                     t.MessageService(id=11, peer_id=self.peer, action=t.MessageActionChatDeleteUser(4)),
+                     t.MessageService(id=9, peer_id=t.PeerChannel(22), action=t.MessageActionChatJoinedByLink(1)),
+                     t.MessageService(id=16, peer_id=self.peer, action=t.MessageActionChatJoinedByRequest()),
+                     t.MessageService(id=11, peer_id=self.peer, from_id=t.PeerUser(1), action=t.MessageActionChatDeleteUser(4)),
+                     t.MessageService(id=12, peer_id=self.peer, from_id=t.PeerUser(1), action=t.MessageActionChatAddUser([4])),
+                     t.MessageService(id=13, peer_id=self.peer, action=t.MessageActionChatDeleteUser(4)),
+                     t.MessageService(id=14, peer_id=self.peer, pinned=True, action=t.MessageActionChatJoinedByRequest()),
+                     t.MessageService(id=15, peer_id=self.peer, from_id=t.PeerUser(1), action=t.MessageActionChatAddUser([1, 4])),
                      t.Message(id=10, peer_id=self.peer, media=t.MessageMediaPhoto())]
         self.client.return_value = SimpleNamespace(messages=messages)
-        self.assertEqual(await clean._notices(self.client, self.channel, range(1, 11)), [1, 2, 3, 4])
+        self.assertEqual(await clean._notices(self.client, self.channel, range(1, 16)), [1, 2, 3, 4])
+
+    async def test_live_deletes_only_self_join_and_leave(self):
+        from aiogram import Bot
+        from aiogram.types import Message, User
+        bot = Bot("123:test")
+        bot.session.middleware(clean.protect_group_messages)
+        actor = User(id=11, first_name="Sam", is_bot=False)
+        other = User(id=22, first_name="Jo", is_bot=False)
+        chat = {"id": self.chat, "type": "supergroup"}
+        cases = [
+            dict(new_chat_members=[actor]), dict(left_chat_member=actor),
+            dict(new_chat_members=[other]), dict(left_chat_member=other),
+            dict(new_chat_members=[actor, other]), dict(text="Sam left the group"),
+            dict(text="/setfeed"), dict(new_chat_title="Group"),
+            dict(pinned_message=Message(message_id=42, date=1, chat=chat, text="Important")),
+            dict(photo=[dict(file_id="a", file_unique_id="b", width=20, height=20)]),
+        ]
+        with patch.object(bot.session, "make_request", new_callable=AsyncMock) as request:
+            for i, fields in enumerate(cases, 1):
+                event = Message(message_id=i, date=1, chat=chat, from_user=actor, **fields).as_(bot)
+                await clean.clean_live(event)
+            self.assertFalse(await bot.delete_message(self.chat, 7))
+            self.assertFalse(await bot.delete_messages(self.chat, [1, 3, 5]))
+            self.assertFalse(await bot.delete_message("@group", 10))
+            self.assertEqual([c.args[1].message_id for c in request.await_args_list], [1, 2])
+            await bot.delete_message(actor.id, 8)
+            self.assertEqual(request.await_count, 3)
 
     async def run_scan(self, enabled=lambda: True):
         with patch('telethon.TelegramClient', return_value=self.client), patch('group_cleanup.asyncio.sleep'):

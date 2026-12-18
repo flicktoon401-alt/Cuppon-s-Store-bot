@@ -399,8 +399,6 @@ async def cmd_setfeed(m: Message, command: CommandObject):
     arg = (command.args or "").strip()
     if m.chat.type in ("group", "supergroup"):
         chat, topic = m.chat.id, (m.message_thread_id if getattr(m, "is_topic_message", False) else None)
-        with suppress(Exception):
-            await m.delete()
     elif re.fullmatch(r"-?\d{5,}", arg):
         chat, topic = int(arg), None
     else:

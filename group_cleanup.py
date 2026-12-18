@@ -1,11 +1,41 @@
-"""One-time cleanup of membership notices in the configured feed supergroup."""
+"""Allow only Telegram's own join and voluntary leave notices in the feed group."""
 import asyncio
 import logging
 import os
 import time
 
+from aiogram.methods import DeleteMessage, DeleteMessages
+
 log = logging.getLogger(__name__)
 _next_run = {}
+
+
+class _DeleteNotice(DeleteMessage):
+    """Only constructed for an identified join/leave service message."""
+
+
+async def protect_group_messages(make_request, bot, method):
+    # Also cover unrelated handlers such as private menu and payment callbacks.
+    if isinstance(method, (DeleteMessage, DeleteMessages)):
+        private = isinstance(method.chat_id, int) and method.chat_id > 0
+        if not private and not isinstance(method, _DeleteNotice):
+            return False
+    return await make_request(bot, method)
+
+
+async def clean_live(event):
+    actor = event.from_user
+    if not actor or event.sender_chat or event.pinned_message:
+        return
+    if event.content_type == "new_chat_members":
+        if [user.id for user in event.new_chat_members] != [actor.id]:
+            return  # Added by someone else.
+    elif event.content_type == "left_chat_member":
+        if event.left_chat_member.id != actor.id:
+            return  # Removed by someone else.
+    else:
+        return
+    await event.bot(_DeleteNotice(chat_id=event.chat.id, message_id=event.message_id))
 
 
 def schedule(event, db, spawn, enabled):
@@ -71,16 +101,26 @@ async def _backfill(bot, db, chat_id, last, api_id, api_hash, enabled):
                     type(exc).__name__)
 
 
+def _joined_or_left(message, types):
+    action = message.action
+    if isinstance(action, (types.MessageActionChatJoinedByLink, types.MessageActionChatJoinedByRequest)):
+        return True
+    if not isinstance(message.from_id, types.PeerUser):
+        return False
+    actor = message.from_id.user_id
+    if isinstance(action, types.MessageActionChatAddUser):
+        return action.users == [actor]
+    return isinstance(action, types.MessageActionChatDeleteUser) and action.user_id == actor
+
+
 async def _notices(client, channel, requested):
     from telethon import functions, types
-    actions = (types.MessageActionChatAddUser, types.MessageActionChatDeleteUser,
-               types.MessageActionChatJoinedByLink, types.MessageActionChatJoinedByRequest)
     result = await client(functions.channels.GetMessagesRequest(
         channel, [types.InputMessageID(i) for i in requested]))
     return [m.id for m in result.messages
             if isinstance(m, types.MessageService) and m.id in requested
             and isinstance(m.peer_id, types.PeerChannel) and m.peer_id.channel_id == channel.channel_id
-            and isinstance(m.action, actions)]
+            and not m.pinned and _joined_or_left(m, types)]
 
 
 async def _delete(client, channel, ids):

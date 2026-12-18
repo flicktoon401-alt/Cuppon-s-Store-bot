@@ -306,7 +306,7 @@ Tap below to buy now, or stop future alerts.
 - Broadcast page: All users / One user (ID or @username) / Group or channel (feed group, force-join groups, or any chat ID). "Pin this message" option for all three.
 - User page: "Message this user" box, wallet adjustment with reasons (Refund, Order failed, Deposit not credited, Bonus, ...), reason can be shown to the user, wallet adjustment history.
 - `/addbal <id> <amount> [reason]` and `/deduct <id> <amount> [reason]` also accept a reason now.
-- Group clean-up: bot deletes "X joined", "X left" and "pinned a message" lines (Settings -> Clean group join/leave messages). Bot must be group admin with "Delete messages" (and "Pin messages" for pinning).
+- Settings → Clean group join/leave messages removes only Telegram notices for users joining or leaving the configured feed group themselves. It preserves pins, manual adds, removals, commands and chat messages. The bot needs Delete Messages permission.
 
 
 ## v59 website
