@@ -1178,9 +1178,9 @@ def _item_text(i) -> str:
 
 
 def items_block(items, raw=False) -> str:
-    """Numbered, one copyable <pre> per item."""
+    """Numbered, one tap-to-copy <code> span per item."""
     items = items if raw else [_item_text(i) for i in items]
-    return "\n".join(f"<b>{n}</b>\n<pre>{esc(t)}</pre>" for n, t in enumerate(items, 1))
+    return "\n".join(f"<b>{n}</b>\n<code>{esc(t)}</code>" for n, t in enumerate(items, 1))
 
 
 def items_file(order_id: str, items, raw=False) -> BufferedInputFile:
@@ -1220,7 +1220,8 @@ async def deliver(bot: Bot, uid: int, order_id: str, name: str, items: list, fx:
     block = items_block(items, raw)
     n = len(items)
     head = S.render("delivered", C.BOT_NAME, name=f"{brand_tag(order_product(None, name))} {esc(nice(name))}".strip(), qty=(f" × {n}" if n > 1 else ""), order_id=order_id)
-    if n <= 10 and len(block) + len(head) < 3600:
+    # Preserve the file cutoff since <code></code> adds two characters per item over <pre></pre>.
+    if n <= 10 and len(block) + len(head) - 2 * n < 3600:
         text = f"{head}\n\n{block}"
         if fx and C.WELCOME_FX:
             await send_fx(bot, uid, text, FX_PARTY, reply_markup=markup)
