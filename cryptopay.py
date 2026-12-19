@@ -17,8 +17,20 @@ BATCH = 50
 def payment_link(url):
     if not isinstance(url, str):
         return False
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
     return parsed.scheme == "https" and parsed.netloc.lower() in {"t.me", "pay.crypt.bot"}
+
+
+def invoice_link(invoice):
+    # Keep the provider's complete Mini App deep link, including its invoice payload.
+    for field in ("mini_app_invoice_url", "bot_invoice_url", "pay_url"):
+        url = invoice.get(field)
+        if payment_link(url):
+            return url
+    return None
 
 
 def matches(invoice, ref, amount):
@@ -54,10 +66,10 @@ class CryptoPay:
         invoice = await self.call("createInvoice", asset="USDT", amount=format(amount, "f"),
                                   payload=ref, expires_in=LIFETIME, allow_comments=False,
                                   description="Store wallet top-up")
-        url = invoice.get("bot_invoice_url") or invoice.get("pay_url")
+        url = invoice_link(invoice)
         invoice_id = str(invoice.get("invoice_id"))
         if (not re.fullmatch(r"[1-9][0-9]*", invoice_id) or invoice.get("status") != "active"
-                or not payment_link(url) or not matches(invoice, ref, amount)):
+                or not url or not matches(invoice, ref, amount)):
             raise ValueError("Invalid Crypto Pay invoice")
         # Persist the binding before exposing a payable link.
         await self.db.create_deposit(dict(payment_ref=ref, method="cryptobot", status="waiting",
@@ -71,7 +83,7 @@ class CryptoPay:
         after = None
         while True:
             params = {"method": "eq.cryptobot", "status": "eq.waiting", "credited": "eq.false",
-                      "order": "payment_ref.asc", "limit": BATCH, "select": "payment_ref,invoice_id,amount"}
+                      "order": "payment_ref.asc", "limit": BATCH, "select": "payment_ref,invoice_id,amount,invoice_url"}
             if after:
                 params["payment_ref"] = "gt." + after
             rows = await self.db._req("GET", "/deposits", params=params)
@@ -92,6 +104,13 @@ class CryptoPay:
                     if invoice["status"] == "paid":
                         # store_credit_deposit locks the row and enforces a unique transaction ID.
                         await self.credit(ref, {"utr": "cryptobot:" + key})
+                    elif invoice["status"] == "active":
+                        # Refresh old chat links for Payment status and View invoice.
+                        url = invoice.get("mini_app_invoice_url")
+                        if payment_link(url) and url != row.get("invoice_url"):
+                            await self.db._req("PATCH", "/deposits", params={
+                                "payment_ref": "eq." + ref, "status": "eq.waiting", "credited": "eq.false"
+                            }, body={"invoice_url": url})
                     elif invoice["status"] == "expired":
                         await self.db._req("PATCH", "/deposits", params={
                             "payment_ref": "eq." + ref, "status": "eq.waiting", "credited": "eq.false"

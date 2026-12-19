@@ -8,8 +8,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import demo
 import website
-from cryptopay import CryptoPay
+from cryptopay import CryptoPay, invoice_link
 from aiohttp.test_utils import AioHTTPTestCase
+
+MINI_APP = "https://t.me/CryptoBot/app?startapp=invoice-demo&mode=compact"
+BOT_CHAT = "https://t.me/CryptoBot?start=IVdemo"
 
 
 class CryptoPayTests(unittest.IsolatedAsyncioTestCase):
@@ -30,7 +33,7 @@ class CryptoPayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((body["asset"], body["amount"]), ("USDT", "5.25"))
                 self.invoice["payload"] = body["payload"]
                 self.row["payment_ref"] = body["payload"]
-                data = dict(self.invoice, status="active", bot_invoice_url="https://t.me/CryptoBot?start=IVdemo")
+                data = dict(self.invoice, status="active", bot_invoice_url=BOT_CHAT, mini_app_invoice_url=MINI_APP)
             else:
                 self.assertEqual(request.url.path, "/api/getInvoices")
                 self.assertEqual(body["invoice_ids"], "123")
@@ -44,10 +47,32 @@ class CryptoPayTests(unittest.IsolatedAsyncioTestCase):
             row = self.db.create_deposit.await_args.args[0]
             self.assertEqual((row["tg_id"], row["method"], row["invoice_id"]), (-1, "cryptobot", "123"))
             self.assertEqual(row["payment_ref"], result["ref"])
+            self.assertEqual(row["invoice_url"], MINI_APP)
+            self.assertEqual(result["url"], MINI_APP)
             self.assertNotIn("dummy", str(result))
             self.credit.assert_not_awaited()
             await self.pay.reconcile()
             self.credit.assert_awaited_once_with(result["ref"], {"utr": "cryptobot:123"})
+
+    def test_fallback_when_mini_app_link_is_unavailable(self):
+        for link in (None, "", "http://t.me/unsafe", "https://t.me.example.invalid/app", "https://["):
+            self.assertEqual(invoice_link(dict(mini_app_invoice_url=link, bot_invoice_url=BOT_CHAT)), BOT_CHAT)
+        self.assertEqual(invoice_link(dict(pay_url=BOT_CHAT)), BOT_CHAT)
+        self.assertIsNone(invoice_link(dict(mini_app_invoice_url="javascript:invalid")))
+
+    async def test_existing_unpaid_invoice_gets_mini_app_url_once(self):
+        self.row["invoice_url"] = BOT_CHAT
+        active = dict(self.invoice, status="active", mini_app_invoice_url=MINI_APP)
+        self.pay.call = AsyncMock(return_value={"items": [active]})
+        await self.pay.reconcile()
+        self.db._req.assert_awaited_with("PATCH", "/deposits", params={
+            "payment_ref":"eq.DPCTest", "status":"eq.waiting", "credited":"eq.false"
+        }, body={"invoice_url": MINI_APP})
+        self.row["invoice_url"] = MINI_APP
+        self.db._req.reset_mock()
+        await self.pay.reconcile()
+        self.db._req.assert_awaited_once()
+        self.credit.assert_not_awaited()
 
     async def test_mismatches_and_active_invoice_never_credit(self):
         for fields in ({"status":"active"}, {"invoice_id":234}, {"asset":"TON"}, {"amount":"5.24"},
@@ -104,7 +129,7 @@ class WalletTests(AioHTTPTestCase):
         self.assertEqual((await post("cryptobot", {"amount":"5"})).status, 503)
         gateway = AsyncMock()
         gateway.ready = False
-        gateway.create.return_value = {"ref":"DPC1", "usd":"5", "url":"https://t.me/CryptoBot?start=IVdemo"}
+        gateway.create.return_value = {"ref":"DPC1", "usd":"5", "url":MINI_APP}
         with patch.object(website.ctx, "cryptopay", gateway):
             self.assertFalse((await (await self.client.get("/w/api/config")).json())["cryptobot"])
             self.assertEqual((await post("cryptobot", {"amount":"5"})).status, 503)
@@ -114,6 +139,7 @@ class WalletTests(AioHTTPTestCase):
                 self.assertEqual((await post("cryptobot", {"amount":raw})).status, 422)
             r = await post("cryptobot", {"amount":"5", "uid":77})
             self.assertEqual(r.status, 200)
+            self.assertEqual((await r.json())["url"], MINI_APP)
             gateway.create.assert_awaited_once_with(-1, Decimal("5"))
             row = dict(payment_ref="DPC1", tg_id=77, credited=False, method="cryptobot", status="waiting")
             website.ctx.db.deposits.append(row)
@@ -153,7 +179,7 @@ class BotInvoiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_invoice_uses_sender_and_shared_limits(self):
         main = self.main
-        url = "https://t.me/CryptoBot?start=IVdemo"
+        url = MINI_APP
         self.gateway.create.return_value = dict(ref="DPC1", usd="6.25", url=url)
         with patch.multiple(main, cryptopay=self.gateway, ask=AsyncMock(), answer_in=AsyncMock(),
                             retry_prompt=AsyncMock()):
