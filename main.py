@@ -36,6 +36,7 @@ import stock_admin
 import bonus
 import feed
 import group_cleanup
+import membership
 import offer
 import resellerapi as RA
 import website as WEB
@@ -4637,7 +4638,7 @@ async def cmd_startalerts(m: Message):
 # New user: message ~1 min after the first /start (JOIN_DELAY). Existing users who never joined: one reminder.
 # Everything is checked against the real group membership (feed group, /setfeed), nobody inside gets a message.
 # A background worker does it (not a timer per user), so a restart can never lose or repeat a message.
-JOIN_INFO = {"ts": 0.0, "link": "", "title": "", "members": ""}
+JOIN_INFO = {"chat": None, "ts": 0.0, "link": "", "title": "", "members": ""}
 _join_err = {"t": 0.0}
 
 
@@ -4655,41 +4656,74 @@ def admin_group_targets() -> list[tuple[str, object, int | None]]:
     return out
 
 
-async def join_info(bot: Bot, force: bool = False) -> tuple[str, str, str]:
+async def join_info(bot: Bot, force: bool = False, *, referral=False) -> tuple[str, str, str]:
     """(invite link, group title, member count text). Cached 10 min; the link is created once and saved."""
     chat = join_chat()
     if not chat:
         return C.JOIN_LINK, "", ""
     now = time.time()
-    if not force and JOIN_INFO["ts"] and now - JOIN_INFO["ts"] < 600:
-        return (C.JOIN_LINK or JOIN_INFO["link"]), JOIN_INFO["title"], JOIN_INFO["members"]
-    title, link, members = JOIN_INFO["title"], JOIN_INFO["link"], JOIN_INFO["members"]
+    def choose(link):
+        # Referral verification must point to the chat we actually query.
+        return (link or C.JOIN_LINK) if referral else (C.JOIN_LINK or link)
+
+    same = JOIN_INFO["chat"] == chat
+    if same and not force and JOIN_INFO["ts"] and now - JOIN_INFO["ts"] < 600:
+        return choose(JOIN_INFO["link"]), JOIN_INFO["title"], JOIN_INFO["members"]
+    title, link, members = "", "", ""
     try:
         info = await bot.get_chat(chat)
         title = info.title or title
         link = (f"https://t.me/{info.username}" if getattr(info, "username", None) else "") or getattr(info, "invite_link", "") or link
         if not link:
-            link = (await db.get_setting("join_link_auto")) or ""
+            link = (await db.get_setting(f"join_link_auto_{chat}")) or ""
         if not link and not C.JOIN_LINK:  # private group: create ONE extra invite link (the group's own link is not revoked)
             link = (await bot.create_chat_invite_link(chat, name=f"{C.BOT_NAME} bot")).invite_link
-            await db.set_setting("join_link_auto", link)
+            await db.set_setting(f"join_link_auto_{chat}", link)
         with suppress(Exception):
             members = f"{await bot.get_chat_member_count(chat):,}"
     except Exception as ex:
         log.warning("join_info failed: %r", ex)
-    JOIN_INFO.update(ts=now, link=link, title=title, members=members)
-    return (C.JOIN_LINK or link), title, members
+        if same:
+            return choose(JOIN_INFO["link"]), JOIN_INFO["title"], JOIN_INFO["members"]
+        return choose(link), title, members
+    JOIN_INFO.update(chat=chat, ts=now, link=link, title=title, members=members)
+    return choose(link), title, members
 
 
-async def is_member(bot: Bot, uid: int, chat=None) -> bool:
-    try:
-        cm = await bot.get_chat_member(chat or join_chat(), uid)
-    except TelegramBadRequest as ex:
-        low = str(ex).lower()
-        if "user not found" in low or "participant_id_invalid" in low:
+async def is_member(bot: Bot, uid: int, chat=None, *, confirm=False) -> bool:
+    target = fj_chat_id(chat if chat is not None else join_chat())
+    # A just-completed join can take a moment to appear in getChatMember.
+    for attempt in range(2 if confirm else 1):
+        try:
+            cm = await bot.get_chat_member(target, uid)
+        except TelegramBadRequest as ex:
+            low = str(ex).lower()
+            if "user not found" not in low and "participant_id_invalid" not in low:
+                raise
+            cm = None
+        if cm is not None:
+            if cm.status in ("creator", "administrator", "member"):
+                return True
+            if cm.status == "restricted":
+                return bool(cm.is_member)
+            if cm.status == "kicked":
+                return False
+            if cm.status != "left":
+                raise RuntimeError("Unknown Telegram membership status")
+        if not confirm:
             return False
-        raise
-    return cm.status in ("creator", "administrator", "member") or (cm.status == "restricted" and bool(getattr(cm, "is_member", False)))
+        if not attempt:
+            await asyncio.sleep(1)
+    # An independent, live Telegram result can resolve a stale 'left' response.
+    verified = await membership.second_check(bot, target, uid)
+    if verified is not None:
+        return verified
+    own = await bot.get_chat_member(target, bot.id)
+    if own.status not in ("creator", "administrator"):
+        raise RuntimeError(f"Bot needs admin access to verify membership in {target}")
+    if cm is None:
+        raise RuntimeError("Telegram could not resolve the participant")
+    return False
 
 
 FJ_OK: dict[int, float] = {}  # uid -> until when the membership check is trusted (seconds epoch)
@@ -4720,29 +4754,29 @@ async def fj_link(bot: Bot, e: dict) -> str:
     return link
 
 
-async def fj_missing(bot: Bot, uid: int, strict=False) -> list[dict]:
+async def fj_missing(bot: Bot, uid: int, strict=False, *, confirm=False) -> list[dict]:
     """Every required chat the user has NOT joined: [{"label", "link", "main": bool}]. A chat that cannot be checked is skipped (fail open)."""
     out = []
     if strict and not (join_chat() or FJ_EXTRA):
         raise RuntimeError("No required chats")
     if join_chat():
         try:
-            if not await is_member(bot, uid):
-                link, _t, _m = await join_info(bot)
+            if not await is_member(bot, uid, confirm=confirm):
+                link, _t, _m = await join_info(bot, referral=strict)
                 if strict and not link:
                     raise RuntimeError("No group invite link")
                 if link:
                     out.append({"label": None, "link": link, "main": True})
         except Exception as ex:
-            if strict:
+            if strict or confirm:
                 raise
             await _fj_warn(bot, "main group", ex)
     for e in list(FJ_EXTRA):
         try:
-            if not await is_member(bot, uid, fj_chat_id(e["chat"])):
+            if not await is_member(bot, uid, fj_chat_id(e["chat"]), confirm=confirm):
                 out.append({"label": e.get("label") or "Join Channel", "link": await fj_link(bot, e), "main": False})
         except Exception as ex:
-            if strict:
+            if strict or confirm:
                 raise
             await _fj_warn(bot, str(e.get("chat")), ex)
     return out
@@ -4815,6 +4849,8 @@ async def check_guest(bot, uid, enrolled=None):
             # Telegram only guarantees accurate third-party lookups for chat admins.
             own = await bot.get_chat_member(chat, bot.id)
             if own.status not in ("creator", "administrator") or chat not in required_chats():
+                continue
+            if member.status == "left" and await membership.second_check(bot, chat, uid):
                 continue
             FJ_OK.pop(uid, None)
             await revoke_guest(bot, uid, datetime.now(timezone.utc), chat)
@@ -4893,14 +4929,23 @@ async def invite_gate(event, u, row):
         return
     if not callback or event.data != "joinchk":
         return await invite_join_prompt(bot, u.id)
+    async def retry_panel(text, markup):
+        # Keep one actionable prompt even when the user checks several times.
+        if isinstance(event.message, Message) and event.message.chat.id == u.id:
+            return await edit_ref(bot, (u.id, event.message.message_id, bool(event.message.photo)), text, markup)
+        await bot.send_message(u.id, text, reply_markup=markup)
+
     try:
         chats = [str(chat).lower() for chat in required_chats()]
-        missing = await fj_missing(bot, u.id, strict=True)
+        missing = await fj_missing(bot, u.id, strict=True, confirm=True)
         if not chats or chats != [str(chat).lower() for chat in required_chats()]:
             return await invite_join_prompt(bot, u.id)
         if missing:
-            return await bot.send_message(u.id, "<b>One last step</b>\nJoin the remaining chats and check again.",
-                                          reply_markup=fj_markup(missing))
+            return await retry_panel(
+                "<b>Membership not confirmed yet</b>\n\n"
+                "Open the chats below with the same Telegram account you used here. "
+                "If your join request is pending, wait for approval. Then tap <b>I've Joined</b>.",
+                fj_markup(missing))
         owner = row["invite_owner"]
         params = {"p_uid": u.id, "p_owner": owner}
         if row.get("invite_alias"):
@@ -4908,8 +4953,8 @@ async def invite_gate(event, u, row):
         reward = await db._req("POST", "/rpc/verify_invite", body=params)
     except Exception:
         log.exception("Invite verification unavailable")
-        return await bot.send_message(u.id, "Could not confirm verification. Please try again.",
-                                      reply_markup=kb([btn("Retry verification", "joinchk")]))
+        return await retry_panel("Verification is temporarily unavailable. Please retry in a moment.",
+                                 kb([btn("Retry verification", "joinchk")]))
     FJ_OK[u.id] = time.time()+FJ_TTL
     spawn(db.mark_join(u.id))
     if reward:
@@ -5042,9 +5087,9 @@ async def cb_join_check(cb: CallbackQuery, dbuser: dict):
         return await cb.answer()
     try:
         if C.FORCE_JOIN:
-            ok = not await fj_missing(cb.bot, cb.from_user.id)
+            ok = not await fj_missing(cb.bot, cb.from_user.id, strict=True, confirm=True)
         else:
-            ok = await is_member(cb.bot, cb.from_user.id)
+            ok = await is_member(cb.bot, cb.from_user.id, confirm=True)
     except Exception:
         log.exception("join check")
         return await cb.answer("Could not verify right now. Please try again in a moment.", show_alert=True)
@@ -6105,6 +6150,7 @@ def main():
     global cryptopay
     bot = Bot(C.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = build_dp()
+    dp.shutdown.register(membership.close)
     token = C.CRYPTOBOT_API_TOKEN
     if token and token.isascii() and token.isprintable():
         cryptopay = CryptoPay(token, db, lambda ref, extra: credit_deposit(bot, ref, extra))

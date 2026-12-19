@@ -275,7 +275,8 @@ class DB:
         """Users never asked about the community group yet (oldest first). new=True: created at/after `since`, else before."""
         params = {"select": "tg_id,first_name,username,created_at", "is_banned": "eq.false", "tg_id": "gt.0", "join_nudged_at": "is.null",
                   "order": "created_at.asc", "limit": limit}
-        params["or"] = "(invite_owner.is.null,captcha_ok.is.true)"
+        # Pending referrals already have their own membership prompt after CAPTCHA.
+        params["or"] = "(invite_owner.is.null,verified_at.not.is.null)"
         if since:
             params["created_at"] = f"{'gte' if new else 'lt'}.{since}"
         return await self._req("GET", "/users", params=params)
