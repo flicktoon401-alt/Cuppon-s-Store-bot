@@ -39,6 +39,7 @@ from aiohttp import web
 import bonus
 from bestsellers import Bestsellers
 import config as C
+from cryptopay import CryptoPay, payment_link
 import stock
 import payment_qr
 import theme as T
@@ -71,6 +72,7 @@ ctx = SimpleNamespace(
     rzp_verify=None,
     render_qr=payment_qr.razorpay_png,
     bpay=None,
+    cryptopay=None,
     pay_id="",
     bp_lock=asyncio.Lock(),
     deposit_receipt=None,
@@ -405,6 +407,7 @@ def _binance_enabled():
 
 async def h_config(request):
     bot, me = await asyncio.gather(_bot_username(), _me(request, required=False))
+    crypto_ready = bool(ctx.cryptopay and ctx.cryptopay.ready)
     return _json(
         {
             "ok": True,
@@ -414,7 +417,10 @@ async def h_config(request):
             "support": C.SUPPORT_USERNAME,
             "channel": C.JOIN_LINK,
             "rate": _num(RATE["inr"]),
-            "topup": bool(ctx.rzp_enabled() or _binance_enabled()),
+            "topup": bool(ctx.rzp_enabled() or _binance_enabled() or crypto_ready),
+            "cryptobot": crypto_ready,
+            "crypto_min": _num(C.MIN_DEPOSIT),
+            "crypto_max": _num(C.MAX_DEPOSIT),
             "upi": bool(ctx.rzp_enabled()),
             "qr_minutes": C.RAZORPAY_EXPIRY_MIN,
             "binance": _binance_enabled(),
@@ -896,6 +902,9 @@ async def h_deposits(request):
                 d.update(has_qr=True, inr=_num(row["inr_amount"]), expires_in=left)
             elif left <= 0:
                 d["status"] = "expired"
+        if (d["method"] == "cryptobot" and d["status"] == "waiting" and ctx.cryptopay
+                and row.get("expires_at") and payment_link(row.get("invoice_url"))):
+            d.update(url=row["invoice_url"], expires_at=row["expires_at"])
         history.append(d)
     return _json({"ok": True, "deposits": history})
 
@@ -1064,7 +1073,27 @@ async def _buy_locked(me, key, qty, idem, quoted):
     return await _receipt(uid, finished["order"], finished["balance"])
 
 
-# ───────────────────────── wallet top-up (Razorpay UPI QR) ─────────────────────────
+# ───────────────────────── website wallet top-ups ─────────────────────────
+async def h_cryptobot(request):
+    me = await _me(request)
+    uid = me["uid"]
+    if not ctx.cryptopay or not ctx.cryptopay.ready or (C.MAINTENANCE and not ctx.is_admin(uid)):
+        raise WErr(503, "CryptoBot payments are currently unavailable.")
+    _limit(f"cryptobot:{uid}", 6, 600)
+    raw = str((await _body(request)).get("amount", "")).strip()
+    if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", raw):
+        raise WErr(422, "Enter a USDT amount with up to six decimal places.")
+    amount = Decimal(raw)
+    if amount <= 0 or not C.MIN_DEPOSIT <= amount <= C.MAX_DEPOSIT:
+        raise WErr(422, f"Enter {C.MIN_DEPOSIT} to {C.MAX_DEPOSIT} USDT.")
+    try:
+        invoice = await ctx.cryptopay.create(uid, amount)
+    except Exception as exc:
+        log.warning("Crypto Pay invoice creation failed (%s)", type(exc).__name__)
+        raise WErr(502, "Could not create a CryptoBot invoice. Please try again later.") from None
+    return _json({"ok": True, **invoice})
+
+
 async def h_deposit(request):
     me = await _me(request)
     uid = me["uid"]
@@ -1233,18 +1262,18 @@ async def h_deposit_status(request):
     me = await _me(request)
     _limit(f"ds:{me['uid']}", 60, 60)
     d = await ctx.db.get_deposit(request.match_info["ref"])
-    if not d or d["tg_id"] != me["uid"] or d["method"] != "razorpay":
+    if not d or d["tg_id"] != me["uid"] or d["method"] not in ("razorpay", "cryptobot"):
         raise WErr(404, "Payment not found.")
     status = (
         "paid"
         if d["credited"]
         else ("closed" if d["status"] in ("cancelled", "expired", "failed") else "waiting")
     )
-    if status == "waiting":
+    if status == "waiting" and d["method"] == "razorpay":
         with suppress(Exception):
             if await ctx.rzp_verify(ctx.bot, d["payment_ref"], d):
                 status = "paid"
-    if status == "waiting" and d.get("expires_at"):
+    if status == "waiting" and d["method"] == "razorpay" and d.get("expires_at"):
         if datetime.fromisoformat(d["expires_at"].replace("Z", "+00:00")).timestamp() < time.time():
             status = "closed"
     out = {"ok": True, "status": status}
@@ -1350,6 +1379,11 @@ async def _mw(request: web.Request, handler):
 def setup(app: web.Application, **deps):
     for k, v in deps.items():
         setattr(ctx, k, v)
+    token = os.getenv("CRYPTOBOT_API_TOKEN", "").strip()
+    ctx.cryptopay = None
+    if token and token.isascii() and token.isprintable() and not deps.get("demo") and deps.get("credit_deposit"):
+        ctx.cryptopay = CryptoPay(token, ctx.db, deps["credit_deposit"])
+        app.cleanup_ctx.append(ctx.cryptopay.lifecycle)
     sub = web.Application(middlewares=[_mw], client_max_size=32768)
     r = sub.router
     r.add_get("/config", h_config)
@@ -1374,6 +1408,7 @@ def setup(app: web.Application, **deps):
         ("/logout", h_logout),
         ("/buy", h_buy),
         ("/deposit", h_deposit),
+        ("/cryptobot", h_cryptobot),
         ("/binance", h_binance),
     ):
         r.add_post(path, h)

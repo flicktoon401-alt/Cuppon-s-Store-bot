@@ -238,8 +238,8 @@ async function wallet() {
       history?.deposits
         .map(
           (d, i) => `<div class="between line">
-      <div class="grow"><strong>${usd(d.usd)} USDT</strong><small>${date(d.created_at)} · ${esc({ razorpay: 'UPI', binancepay: 'Binance Pay' }[d.method] || d.method)}</small></div>
-      ${d.has_qr ? `<button data-act="resume" class="text" data-index="${i}">View QR</button>` : `<span class="muted">${esc(d.status)}</span>`}</div>`,
+      <div class="grow"><strong>${usd(d.usd)} USDT</strong><small>${date(d.created_at)} · ${esc({ razorpay: 'UPI', binancepay: 'Binance Pay', cryptobot: 'CryptoBot' }[d.method] || d.method)}</small></div>
+      ${d.has_qr || d.url ? `<button data-act="resume" class="text" data-index="${i}">${d.url ? 'View invoice' : 'View QR'}</button>` : `<span class="muted">${esc(d.status)}</span>`}</div>`,
         )
         .join('') ||
       `<p class="muted">${history ? 'No top-ups yet.' : 'Could not load history. Refresh to retry.'}</p>`
@@ -248,11 +248,71 @@ async function wallet() {
   actions.resume = async (b) => {
     const v = current();
     const row = history.deposits[b.dataset.index];
+    if (row.method === 'cryptobot' && row.url) return cryptoInvoice(row, wallet);
     const qr = await api('/deposit/' + encodeURIComponent(row.ref) + '/qr');
     if (v === current()) await fund(0, wallet, qr);
   };
 }
-async function fund(short = 0, back = wallet, initialQR = null) {
+function cryptoAmount(short, back) {
+  const { crypto_min: min, crypto_max: max } = state.cfg;
+  const suggested = Math.max(min, Math.min(max, Number(short) || min));
+  panel('CryptoBot', form(
+    `<label for="crypto-amount">Amount in USDT</label>
+    <input id="crypto-amount" name="amount" type="number" inputmode="decimal"
+      min="${min}" max="${max}" step="0.000001" value="${suggested}" required>
+    <small class="muted">${usd(min)} – ${usd(max)} USDT · Payment verified automatically</small>`,
+    'Create invoice',
+  ));
+  submit(async ({ amount }, v) => {
+    const invoice = await api('/cryptobot', { amount });
+    if (v === current()) cryptoInvoice(invoice, back);
+  });
+}
+
+function cryptoInvoice(invoice, back) {
+  const v = panel('CryptoBot', `
+    <div class="balance">Wallet top-up<h3>${usd(invoice.usd)} USDT</h3>
+      <small>Expires ${esc(date(invoice.expires_at))}</small></div>
+    <a class="telegram wide" id="crypto-pay" target="_blank" rel="noopener noreferrer" href="${esc(invoice.url)}">
+      ${icon('send')} Pay with CryptoBot</a>
+    <p class="muted" role="status" id="crypto-status">Waiting for payment. You can close this window and check your wallet later.</p>
+    ${action('wallet', 'View wallet', 'wallet')}`);
+  const link = $('#crypto-pay');
+  const status = $('#crypto-status');
+  let timer;
+  async function poll() {
+    if (v !== current()) return;
+    if (Date.now() >= Date.parse(invoice.expires_at)) {
+      link.remove();
+      status.textContent = 'Checking final status. If you paid, check your wallet before paying again.';
+    }
+    try {
+      const result = await api('/deposit/' + encodeURIComponent(invoice.ref));
+      if (v !== current()) return;
+      if (result.status === 'paid') {
+        setUser(result.me);
+        actions.afterFunds = back;
+        panel('Payment received', `<p>${usd(invoice.usd)} USDT credited to your wallet.</p>
+          ${action('afterFunds', 'Continue', 'check', 'primary')}`);
+        return;
+      }
+      if (result.status === 'closed') {
+        link.remove();
+        status.textContent = 'This invoice has expired. Check your wallet before trying again.';
+        return;
+      }
+    } catch (err) {
+      if (v !== current()) return;
+      status.textContent = 'Unable to check payment. Check your wallet before paying again.';
+      if (err.status === 401 || err.status === 404) return;
+    }
+    timer = setTimeout(poll, 5000);
+  }
+  onPanelExit(() => clearTimeout(timer));
+  poll();
+}
+
+async function fund(short = 0, back = wallet, initialQR = null, other = false) {
   const version = current();
   const { topup, maintenance } = state.cfg;
   if ((!topup || maintenance) && !initialQR) {
@@ -262,6 +322,15 @@ async function fund(short = 0, back = wallet, initialQR = null) {
       ${state.me.telegram ? botLink() : state.cfg.bot ? action('link', 'Link Telegram', 'send', 'telegram') : ''}
       ${action('support', 'Contact support', 'headset')}`,
     );
+  }
+  if (state.cfg.cryptobot && !initialQR && !other) {
+    const methods = [state.cfg.upi && 'UPI', state.cfg.binance && 'Binance Pay'].filter(Boolean);
+    if (!methods.length) return cryptoAmount(short, back);
+    actions.cryptoAmount = () => cryptoAmount(short, back);
+    actions.otherFunds = () => fund(short, back, null, true);
+    return panel('Add funds',
+      action('cryptoAmount', 'CryptoBot · USDT', 'send', 'telegram') +
+      action('otherFunds', methods.join(' / '), 'wallet'));
   }
   const { mountFunding } = await import('./interactive.js');
   if (version !== current()) return;

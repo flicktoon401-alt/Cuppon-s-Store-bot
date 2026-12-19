@@ -6142,6 +6142,7 @@ def main():
         WEB.setup(app, db=db, supplier=api, get_products=get_products, markup=markup, qty_limit=qty_limit, item_text=_item_text,
                   notify_admins=notify_admins, is_admin=is_admin, bot=bot, feed_purchase=feed.purchase, rzp=rzp, rzp_enabled=rzp_enabled,
                   rzp_verify=rzp_verify, deliver=deliver, spawn=spawn,
+                  credit_deposit=lambda ref, extra: credit_deposit(bot, ref, extra),
                   bpay=bpay, pay_id=C.BINANCE_PAY_ID, bp_lock=BP_LOCK, deposit_receipt=deposit_receipt)
     else:
         app.router.add_get("/", health)
