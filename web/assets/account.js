@@ -312,7 +312,7 @@ function cryptoInvoice(invoice, back) {
   poll();
 }
 
-async function fund(short = 0, back = wallet, initialQR = null, other = false) {
+async function fund(short = 0, back = wallet, initialQR = null, method = null) {
   const version = current();
   const { topup, maintenance } = state.cfg;
   if ((!topup || maintenance) && !initialQR) {
@@ -323,14 +323,14 @@ async function fund(short = 0, back = wallet, initialQR = null, other = false) {
       ${action('support', 'Contact support', 'headset')}`,
     );
   }
-  if (state.cfg.cryptobot && !initialQR && !other) {
-    const methods = [state.cfg.upi && 'UPI', state.cfg.binance && 'Binance Pay'].filter(Boolean);
-    if (!methods.length) return cryptoAmount(short, back);
+  if (!initialQR && !method) {
+    actions.upiAmount = () => fund(short, back, null, 'upi');
+    actions.binanceAmount = () => fund(short, back, null, 'binance');
     actions.cryptoAmount = () => cryptoAmount(short, back);
-    actions.otherFunds = () => fund(short, back, null, true);
     return panel('Add funds',
-      action('cryptoAmount', 'CryptoBot · USDT', 'send', 'telegram') +
-      action('otherFunds', methods.join(' / '), 'wallet'));
+      (state.cfg.upi ? action('upiAmount', 'UPI', 'qr-code', 'primary') : '') +
+      (state.cfg.binance ? action('binanceAmount', 'Binance Pay', 'wallet') : '') +
+      (state.cfg.cryptobot ? action('cryptoAmount', 'CryptoBot · USDT', 'send', 'telegram') : ''));
   }
   const { mountFunding } = await import('./interactive.js');
   if (version !== current()) return;
@@ -338,7 +338,7 @@ async function fund(short = 0, back = wallet, initialQR = null, other = false) {
   actions.afterFunds = back;
   onPanelExit(
     mountFunding($('#funding'), {
-      cfg: state.cfg,
+      cfg: { ...state.cfg, upi: !!initialQR || method === 'upi', binance: method === 'binance' },
       rate: state.rate || state.cfg.rate,
       short,
       api,

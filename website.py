@@ -39,7 +39,7 @@ from aiohttp import web
 import bonus
 from bestsellers import Bestsellers
 import config as C
-from cryptopay import CryptoPay, payment_link
+from cryptopay import payment_link
 import stock
 import payment_qr
 import theme as T
@@ -1076,22 +1076,28 @@ async def _buy_locked(me, key, qty, idem, quoted):
 # ───────────────────────── website wallet top-ups ─────────────────────────
 async def h_cryptobot(request):
     me = await _me(request)
-    uid = me["uid"]
-    if not ctx.cryptopay or not ctx.cryptopay.ready or (C.MAINTENANCE and not ctx.is_admin(uid)):
+    if C.MAINTENANCE and not ctx.is_admin(me["uid"]):
+        raise WErr(503, "CryptoBot payments are currently unavailable.")
+    invoice = await crypto_invoice(ctx.cryptopay, me["uid"], (await _body(request)).get("amount", ""))
+    return _json({"ok": True, **invoice})
+
+
+async def crypto_invoice(gateway, uid, amount_text):
+    """Share invoice validation and the per-wallet limit across both entry points."""
+    if not gateway or not gateway.ready:
         raise WErr(503, "CryptoBot payments are currently unavailable.")
     _limit(f"cryptobot:{uid}", 6, 600)
-    raw = str((await _body(request)).get("amount", "")).strip()
+    raw = str(amount_text).strip()
     if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", raw):
         raise WErr(422, "Enter a USDT amount with up to six decimal places.")
     amount = Decimal(raw)
     if amount <= 0 or not C.MIN_DEPOSIT <= amount <= C.MAX_DEPOSIT:
         raise WErr(422, f"Enter {C.MIN_DEPOSIT} to {C.MAX_DEPOSIT} USDT.")
     try:
-        invoice = await ctx.cryptopay.create(uid, amount)
+        return await gateway.create(uid, amount)
     except Exception as exc:
         log.warning("Crypto Pay invoice creation failed (%s)", type(exc).__name__)
         raise WErr(502, "Could not create a CryptoBot invoice. Please try again later.") from None
-    return _json({"ok": True, **invoice})
 
 
 async def h_deposit(request):
@@ -1379,11 +1385,7 @@ async def _mw(request: web.Request, handler):
 def setup(app: web.Application, **deps):
     for k, v in deps.items():
         setattr(ctx, k, v)
-    token = os.getenv("CRYPTOBOT_API_TOKEN", "").strip()
-    ctx.cryptopay = None
-    if token and token.isascii() and token.isprintable() and not deps.get("demo") and deps.get("credit_deposit"):
-        ctx.cryptopay = CryptoPay(token, ctx.db, deps["credit_deposit"])
-        app.cleanup_ctx.append(ctx.cryptopay.lifecycle)
+    ctx.cryptopay = deps.get("cryptopay")
     sub = web.Application(middlewares=[_mw], client_max_size=32768)
     r = sub.router
     r.add_get("/config", h_config)

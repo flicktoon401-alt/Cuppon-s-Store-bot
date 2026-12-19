@@ -1,4 +1,4 @@
-"""Website USDT invoices. Only the authenticated Crypto Pay API confirms payment."""
+"""Shared USDT invoices. Only the authenticated Crypto Pay API confirms payment."""
 import asyncio
 import logging
 import re
@@ -31,6 +31,7 @@ class CryptoPay:
         self.db = db
         self.credit = credit
         self.ready = False
+        self.task = None
         self.http = httpx.AsyncClient(base_url="https://pay.crypt.bot/api/", timeout=12,
                                       headers={"Crypto-Pay-API-Token": token})
         self.wake = asyncio.Event()
@@ -110,7 +111,7 @@ class CryptoPay:
                     if not (await self.call("getMe")).get("app_id"):
                         raise ValueError("Crypto Pay app not recognized")
                     self.ready = True
-                    log.info("Crypto Pay app verified for website USDT deposits")
+                    log.info("Crypto Pay app verified for USDT deposits")
                 await self.reconcile()
             except Exception as exc:
                 log.warning("Crypto Pay verification will retry (%s)", type(exc).__name__)
@@ -120,11 +121,11 @@ class CryptoPay:
             except asyncio.TimeoutError:
                 pass
 
-    async def lifecycle(self, app):
-        task = asyncio.create_task(self.watch())
-        try:
-            yield
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await self.http.aclose()
+    async def start(self):
+        self.task = asyncio.create_task(self.watch())
+
+    async def close(self):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        await self.http.aclose()

@@ -18,6 +18,10 @@ def check(browser, width, height, shots=False):
         response = route.fetch()
         route.fulfill(response=response, json={**response.json(), "bestsellers":[]})
     page.route("**/w/api/products*", featured)
+    def with_crypto(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "cryptobot": True})
+    page.route("**/w/api/config", with_crypto)
     page.goto("http://127.0.0.1:3000/", wait_until="networkidle")
     expect(page.locator("#notice")).to_contain_text("Demo store")
 
@@ -48,8 +52,14 @@ def check(browser, width, height, shots=False):
     page.locator("input[name=password]").fill("sample-password")
     page.locator("dialog form button").click()
     act("topUp")
-    expect(page.locator("[data-method=upi]")).to_have_attribute("aria-pressed", "true")
+    choices = page.locator("dialog .stack > button")
+    expect(choices).to_have_text(["UPI", "Binance Pay", "CryptoBot · USDT"])
+    boxes = [button.bounding_box() for button in choices.all()]
+    assert all(a["y"] + a["height"] <= b["y"] for a, b in zip(boxes, boxes[1:]))
     capture("methods")
+    act("upiAmount")
+    expect(page.locator("[data-method=upi]")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("[data-method=binance]")).to_be_hidden()
     page.locator("[name=inr]").fill("250")
     send()
     qr = page.locator("dialog img.qr")
@@ -79,10 +89,16 @@ def check(browser, width, height, shots=False):
         act("cart")
         act("checkout")
         act("fundShort")
+        act("upiAmount")
         expect(page.locator("[name=inr]")).to_have_value("446")
+        act("close")
+        act("cart")
+        act("checkout")
+        act("fundShort")
     else:
         act("topUp")
-    page.locator("[data-method=binance]").click()
+    act("binanceAmount")
+    expect(page.locator("[data-method=upi]")).to_be_hidden()
     if width == 1280:
         expect(page.locator("[name=usdt]")).to_have_value("5")
         page.locator("[name=usdt]").fill("10")
@@ -113,7 +129,7 @@ def check(browser, width, height, shots=False):
     assert not running, running
     act("wallet")
     act("topUp")
-    page.locator("[data-method=binance]").click()
+    act("binanceAmount")
     page.wait_for_timeout(100)
     running = page.evaluate(
         "document.getAnimations().map(a => [a.constructor.name,a.effect.target.tagName,a.transitionProperty,a.animationName])"

@@ -263,7 +263,9 @@ REG: dict[str, dict] = {
     "deposit_menu": {
         "title": "Add funds (choose method)", "group": "Wallet", "vars": {},
         "text": "{e_money} <b>Add funds</b>\nSelect a payment method. Your balance is updated automatically once the payment is confirmed.",
-        "buttons": {"upi": ("UPI · Instant", "UPI button"), "binance": ("Binance Pay", "Binance Pay button"), "crypto": ("CC Payment", "CC Payment button"), "chain": ("Crypto", "Crypto button 2 (Binance wallet)")},
+        "buttons": {"upi": ("UPI · Instant", "UPI button"), "binance": ("Binance Pay", "Binance Pay button"),
+                    "cryptobot": ("CryptoBot · USDT", "CryptoBot button"), "crypto": ("CC Payment", "CC Payment button"),
+                    "chain": ("Crypto", "Crypto button 2 (Binance wallet)")},
     },
     "binance_amount": {
         "title": "Binance Pay amount (prompt)", "group": "Wallet", "vars": {"min": "minimum USDT", "max": "maximum USDT"},

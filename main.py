@@ -47,6 +47,7 @@ from db import DB, DBError, SEGMENT_LABELS
 from fmt import credit_usdt, inr_only, RATE, both, inr, money, rs, usdt
 from binancepay import BinancePay, BinancePayError
 from ccpay import CCPay, CCPayError
+from cryptopay import CryptoPay, payment_link
 from ccpay import verify_webhook as cc_verify_webhook
 from rzp import Razorpay, RazorpayError, verify_webhook  # noqa: F401
 from i18n_tr import LANGS, TR as TR_ALL
@@ -74,6 +75,7 @@ def sb(sid: str, key: str, cb=None, style=None, url=None, copy=None, pre: str = 
 db = DB(C.SUPABASE_URL, C.SUPABASE_KEY)
 api = CupponAPI(C.CUPPON_API_KEY, C.CUPPON_API_BASE)
 ccpay = CCPay(C.CCPAYMENT_APP_ID, C.CCPAYMENT_APP_SECRET) if (C.CCPAYMENT_APP_ID and C.CCPAYMENT_APP_SECRET) else None
+cryptopay: CryptoPay | None = None
 bpay = (BinancePay(C.BINANCE_API_KEY, C.BINANCE_API_SECRET, C.BINANCE_API_BASE)
         if (C.BINANCE_API_KEY and C.BINANCE_API_SECRET and C.BINANCE_PAY_ID) else None)
 rzp = Razorpay(C.RAZORPAY_KEY_ID, C.RAZORPAY_KEY_SECRET) if (C.RAZORPAY_KEY_ID and C.RAZORPAY_KEY_SECRET) else None
@@ -1506,7 +1508,7 @@ async def cb_dep(cb: CallbackQuery, state: FSMContext, dbuser: dict):
     await state.clear()
     with suppress(Exception):
         await cb.answer()
-    rows = []  # order is fixed: 1) UPI  2) Binance Pay  3) Crypto via CCPayment (the first visible one is highlighted)
+    rows = []
     pending_txt = ""
     info = await pending_info(dbuser)
     if info and info["short"] <= 0:
@@ -1520,6 +1522,8 @@ async def cb_dep(cb: CallbackQuery, state: FSMContext, dbuser: dict):
         rows.append([sb("deposit_menu", "upi", "rz", "primary", icon="none")])
     if bp_enabled():
         rows.append([sb("deposit_menu", "binance", "bp", "primary" if not rows else None)])
+    if cryptopay and cryptopay.ready:
+        rows.append([sb("deposit_menu", "cryptobot", "cryptobot", "primary" if not rows else None, icon="pay")])
     if deposits_enabled():
         rows.append([sb("deposit_menu", "crypto", "depc", "primary" if not rows else None, icon="pay")])
     if not rows:
@@ -1528,6 +1532,43 @@ async def cb_dep(cb: CallbackQuery, state: FSMContext, dbuser: dict):
         return
     rows.append(nav("wallet"))
     await show(cb, S.render("deposit_menu", C.BOT_NAME) + pending_txt + bonus.promo_text(cb.from_user.id), kb(*rows))
+
+
+class CryptoBotAmount(StatesGroup):
+    waiting = State()
+
+
+@router.callback_query(F.data == "cryptobot")
+async def cb_cryptobot(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    if not cryptopay or not cryptopay.ready:
+        return await cb.answer("CryptoBot is currently unavailable.", show_alert=True)
+    await cb.answer()
+    await ask(cb, state, CryptoBotAmount.waiting,
+              f"{E('pay')} <b>CryptoBot · USDT</b>\n\n"
+              f"Enter an amount from <b>{C.MIN_DEPOSIT}</b> to <b>{C.MAX_DEPOSIT}</b> USDT.\n"
+              "Your wallet will update automatically after payment.\n\nSend /cancel to stop.", "dep")
+
+
+@router.message(CryptoBotAmount.waiting)
+async def msg_cryptobot_amount(m: Message, state: FSMContext):
+    uid = m.from_user.id
+    async with locks[uid]:
+        if await state.get_state() != CryptoBotAmount.waiting.state:
+            return
+        try:
+            invoice = await WEB.crypto_invoice(cryptopay, uid, m.text or "")
+        except WEB.WErr as exc:
+            if exc.status == 422:
+                return await retry_prompt(m, state, exc.message)
+            return await answer_in(m, state, exc.message, kb(nav("dep")))
+        ref = invoice["ref"]
+        await answer_in(m, state,
+                        f"<b>CryptoBot · {esc(invoice['usd'])} USDT</b>\n\n"
+                        "Pay this invoice within 30 minutes. Your wallet will update automatically.\n"
+                        f"Reference  <code>{ref}</code>",
+                        kb([btn("Pay with CryptoBot", url=invoice["url"], style="success", icon="pay")],
+                           [btn("Payment status", f"dc:{ref}", icon="check")], nav("wallet")))
 
 
 @router.callback_query(F.data == "depc")
@@ -1643,6 +1684,10 @@ async def cb_dep_check(cb: CallbackQuery, dbuser: dict):
         with suppress(Exception):
             await db.update_deposit(d["payment_ref"], {"status": "expired"})
     rows = []
+    if d.get("method") == "cryptobot" and d["status"] == "waiting" and not d["credited"]:
+        if payment_link(d.get("invoice_url")) and d.get("expires_at") and (
+                datetime.fromisoformat(str(d["expires_at"]).replace("Z", "+00:00")) > datetime.now(timezone.utc)):
+            rows.append([btn("Pay with CryptoBot", url=d["invoice_url"], style="success", icon="pay")])
     if d["status"] in ("waiting", "confirming", "partially_paid") and d.get("invoice_url") and d.get("method", "crypto") == "crypto":
         rows.append([btn("Open Secure Checkout", url=d["invoice_url"], style="success", icon="pay")])
     rows.append([btn("I've Paid — Check Payment", f"dc:{d['payment_ref']}", "primary", icon="check")])
@@ -1656,7 +1701,7 @@ async def cb_dep_check(cb: CallbackQuery, dbuser: dict):
     )
 
 
-METHOD_NAME = {"razorpay": "Razorpay UPI", "upi": "UPI (manual)", "crypto": "Crypto (CCPayment)",
+METHOD_NAME = {"razorpay": "Razorpay UPI", "upi": "UPI (manual)", "crypto": "Crypto (CCPayment)", "cryptobot": "CryptoBot",
                "binancepay": "Binance Pay", "binancechain": "Binance on-chain (old)"}
 
 
@@ -6057,8 +6102,14 @@ async def check_store_schema():
 
 
 def main():
+    global cryptopay
     bot = Bot(C.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = build_dp()
+    token = C.CRYPTOBOT_API_TOKEN
+    if token and token.isascii() and token.isprintable():
+        cryptopay = CryptoPay(token, db, lambda ref, extra: credit_deposit(bot, ref, extra))
+        dp.startup.register(cryptopay.start)
+        dp.shutdown.register(cryptopay.close)
     bot.session.middleware(T.PremiumEmojiMW())
     bot.session.middleware(group_cleanup.protect_group_messages)
 
@@ -6142,7 +6193,7 @@ def main():
         WEB.setup(app, db=db, supplier=api, get_products=get_products, markup=markup, qty_limit=qty_limit, item_text=_item_text,
                   notify_admins=notify_admins, is_admin=is_admin, bot=bot, feed_purchase=feed.purchase, rzp=rzp, rzp_enabled=rzp_enabled,
                   rzp_verify=rzp_verify, deliver=deliver, spawn=spawn,
-                  credit_deposit=lambda ref, extra: credit_deposit(bot, ref, extra),
+                  cryptopay=cryptopay,
                   bpay=bpay, pay_id=C.BINANCE_PAY_ID, bp_lock=BP_LOCK, deposit_receipt=deposit_receipt)
     else:
         app.router.add_get("/", health)

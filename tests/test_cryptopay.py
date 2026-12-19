@@ -124,3 +124,74 @@ class WalletTests(AioHTTPTestCase):
             row["credited"] = True
             result = await (await self.client.get(url)).json()
             self.assertEqual((result["status"], result["me"]["id"]), ("paid", -1))
+
+
+class BotInvoiceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import main
+        self.main = main
+        website._hits.clear()
+        self.gateway = AsyncMock()
+        self.gateway.ready = True
+        self.state = AsyncMock()
+        self.state.get_state.return_value = main.CryptoBotAmount.waiting.state
+        self.cb = AsyncMock()
+        self.cb.from_user.id = 701
+        self.cb.text = "6.25"
+
+    async def test_menu_keeps_methods_separate_and_hides_unavailable_crypto(self):
+        main = self.main
+        with patch.multiple(main, cryptopay=self.gateway, rzp_enabled=lambda: True,
+                            bp_enabled=lambda: True, deposits_enabled=lambda: True,
+                            pending_info=AsyncMock(return_value=None), show=AsyncMock()):
+            for ready, expected in [(True, ["rz", "bp", "cryptobot", "depc"]),
+                                    (False, ["rz", "bp", "depc"])]:
+                self.gateway.ready = ready
+                await main.cb_dep(self.cb, self.state, {})
+                rows = main.show.await_args.args[2].inline_keyboard
+                self.assertEqual([[b.callback_data for b in row] for row in rows[:-1]], [[c] for c in expected])
+
+    async def test_bot_invoice_uses_sender_and_shared_limits(self):
+        main = self.main
+        url = "https://t.me/CryptoBot?start=IVdemo"
+        self.gateway.create.return_value = dict(ref="DPC1", usd="6.25", url=url)
+        with patch.multiple(main, cryptopay=self.gateway, ask=AsyncMock(), answer_in=AsyncMock(),
+                            retry_prompt=AsyncMock()):
+            await main.cb_cryptobot(self.cb, self.state)
+            self.assertEqual(main.ask.await_args.args[2], main.CryptoBotAmount.waiting)
+            self.cb.text = "NaN"
+            await main.msg_cryptobot_amount(self.cb, self.state)
+            main.retry_prompt.assert_awaited_once()
+            self.gateway.create.assert_not_awaited()
+            self.cb.text = "6.25"
+            await main.msg_cryptobot_amount(self.cb, self.state)
+            self.gateway.create.assert_awaited_once_with(701, Decimal("6.25"))
+            rows = main.answer_in.await_args.args[3].inline_keyboard
+            self.assertEqual(rows[0][0].url, url)
+            self.assertEqual(rows[1][0].callback_data, "dc:DPC1")
+
+    async def test_status_rejects_someone_elses_invoice(self):
+        main = self.main
+        self.cb.data = "dc:DPC1"
+        with patch.object(main.db, "get_deposit", AsyncMock(return_value={"tg_id":123})), \
+                patch.object(main, "show", AsyncMock()):
+            await main.cb_dep_check(self.cb, {})
+            main.show.assert_not_awaited()
+            self.cb.answer.assert_awaited_once_with("Not found", show_alert=True)
+
+    async def test_dispatcher_starts_and_stops_one_verifier(self):
+        from aiogram import Dispatcher
+        dp = Dispatcher()
+        gateway = CryptoPay("dummy", AsyncMock(), AsyncMock())
+        started = asyncio.Event()
+        async def watch():
+            started.set()
+            await asyncio.Event().wait()
+        gateway.watch = watch
+        dp.startup.register(gateway.start)
+        dp.shutdown.register(gateway.close)
+        await dp.emit_startup(bot=AsyncMock())
+        await asyncio.wait_for(started.wait(), 1)
+        await dp.emit_shutdown(bot=AsyncMock())
+        self.assertTrue(gateway.task.done())
+        self.assertTrue(gateway.http.is_closed)

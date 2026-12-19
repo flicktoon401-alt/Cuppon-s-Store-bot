@@ -44,6 +44,7 @@ CCPAYMENT_USE_NOTIFY_URL = os.getenv("CCPAYMENT_USE_NOTIFY_URL", "0").strip() in
 DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Kolkata").strip() or "UTC"
 MIN_DEPOSIT = Decimal(os.getenv("MIN_DEPOSIT", "5"))
 MAX_DEPOSIT = Decimal(os.getenv("MAX_DEPOSIT", "500"))
+CRYPTOBOT_API_TOKEN = os.getenv("CRYPTOBOT_API_TOKEN", "").strip()
 INVITE_PRESETS = (("0.01", "0.02"), ("0.05", "0.10"))
 INVITE_REWARD = Decimal("0.02")
 
