@@ -1668,22 +1668,54 @@ DEP_STATUS = {
 }
 
 
+async def _payment_alert(cb: CallbackQuery, text: str):
+    # A slow provider can outlast Telegram's callback window.
+    try:
+        await cb.answer(text, show_alert=True)
+    except TelegramBadRequest as exc:
+        if "query is too old" not in str(exc).lower() and "query id is invalid" not in str(exc).lower():
+            raise
+        await cb.bot.send_message(cb.from_user.id, text)
+
+
+def _payment_notice(d):
+    if d["credited"]:
+        return "Payment received. Your wallet has been credited."
+    status = d["status"]
+    if status in ("waiting", "creating"):
+        return "Payment not confirmed yet. If you've already paid, please wait a few seconds and check again. Do not pay twice."
+    if status in ("confirming", "confirmed", "sending", "finished"):
+        return "Payment is being processed. Please wait for confirmation and do not pay again."
+    if status == "partially_paid":
+        return "Partial payment received. Please contact support before paying again."
+    if status in ("expired", "cancelled", "failed", "refunded"):
+        return f"Payment status: {DEP_STATUS[status]}. If you paid, please contact support."
+    return "Payment status unavailable. Please check again shortly."
+
+
 @router.callback_query(F.data.startswith("dc:"))
 async def cb_dep_check(cb: CallbackQuery, dbuser: dict):
-    d = await db.get_deposit(cb.data[3:])
-    if not d or d["tg_id"] != cb.from_user.id:
-        return await cb.answer("Not found", show_alert=True)
-    await cb.answer()
-    if d.get("method", "crypto") == "crypto" and not d["credited"] and ccpay:
-        with suppress(Exception):  # ask CCPayment for the real status (also the backup if a webhook was missed)
+    try:
+        d = await db.get_deposit(cb.data[3:])
+        if not d or d["tg_id"] != cb.from_user.id:
+            return await _payment_alert(cb, "Not found")
+        if d.get("method", "crypto") == "crypto" and not d["credited"] and ccpay:
             await cc_settle(cb.bot, d["payment_ref"])
             d = await db.get_deposit(d["payment_ref"]) or d
             dbuser = await db.get_user(cb.from_user.id) or dbuser
+        elif d.get("method") == "cryptobot" and d["status"] == "waiting" and not d["credited"]:
+            if cryptopay and cryptopay.ready:
+                cryptopay.wake.set()
+    except Exception as exc:
+        log.warning("Payment status check failed (%s)", type(exc).__name__)
+        return await _payment_alert(cb, "Could not check payment right now. Please try again shortly. Do not pay twice.")
     if (d.get("method", "crypto") == "crypto" and d["status"] == "waiting" and d.get("expires_at")
             and datetime.fromisoformat(str(d["expires_at"]).replace("Z", "+00:00")).timestamp() < time.time()):
         d["status"] = "expired"  # unpaid when the order timed out (a late payment within 7 days is still credited)
         with suppress(Exception):
             await db.update_deposit(d["payment_ref"], {"status": "expired"})
+    # An unchanged invoice cannot be edited again. Respond explicitly on every tap.
+    await _payment_alert(cb, _payment_notice(d))
     rows = []
     if d.get("method") == "cryptobot" and d["status"] == "waiting" and not d["credited"]:
         if payment_link(d.get("invoice_url")) and d.get("expires_at") and (

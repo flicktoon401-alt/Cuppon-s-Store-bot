@@ -204,6 +204,56 @@ class BotInvoiceTests(unittest.IsolatedAsyncioTestCase):
             button = main.show.await_args.args[2].inline_keyboard[0][0]
             self.assertEqual((button.url, button.icon_custom_emoji_id), (MINI_APP, CRYPTOBOT_LOGO))
 
+    async def test_repeated_unpaid_checks_always_show_an_alert(self):
+        main = self.main
+        self.cb.data = "dc:DPC1"
+        pending = dict(tg_id=701, payment_ref="DPC1", method="cryptobot", amount=Decimal("6.25"),
+                       status="waiting", credited=False)
+        self.gateway.wake = asyncio.Event()
+        with patch.object(main.db, "get_deposit", AsyncMock(return_value=pending)), \
+                patch.multiple(main, cryptopay=self.gateway, show=AsyncMock(), credit_deposit=AsyncMock()):
+            for _ in range(2):
+                await main.cb_dep_check(self.cb, {"balance": 0})
+            self.assertEqual(self.cb.answer.await_count, 2)
+            for answer in self.cb.answer.await_args_list:
+                self.assertTrue(answer.kwargs["show_alert"])
+                self.assertIn("not confirmed yet", answer.args[0])
+            self.assertTrue(self.gateway.wake.is_set())
+            main.credit_deposit.assert_not_awaited()
+
+    async def test_manual_check_uses_updated_payment_status(self):
+        main = self.main
+        self.cb.data = "dc:CC1"
+        pending = dict(tg_id=701, payment_ref="CC1", method="crypto", amount=Decimal("5"),
+                       status="waiting", credited=False)
+        for status, credited, notice in [("waiting", False, "not confirmed"), ("confirming", False, "processed"),
+                                         ("expired", False, "Expired"), ("finished", True, "credited")]:
+            self.cb.answer.reset_mock()
+            with patch.object(main.db, "get_deposit", AsyncMock(side_effect=[
+                    pending, dict(pending, status=status, credited=credited)])), \
+                    patch.object(main.db, "get_user", AsyncMock(return_value={"balance": 5})), \
+                    patch.multiple(main, ccpay=object(), cc_settle=AsyncMock(), show=AsyncMock()):
+                await main.cb_dep_check(self.cb, {"balance": 0})
+                self.cb.answer.assert_awaited_once()
+                self.assertTrue(self.cb.answer.await_args.kwargs["show_alert"])
+                self.assertIn(notice, self.cb.answer.await_args.args[0])
+
+    async def test_provider_failure_prompts_retry(self):
+        main = self.main
+        self.cb.data = "dc:CC1"
+        pending = dict(tg_id=701, payment_ref="CC1", method="crypto", credited=False, status="waiting")
+        with patch.object(main.db, "get_deposit", AsyncMock(return_value=pending)), \
+                patch.multiple(main, ccpay=object(), cc_settle=AsyncMock(side_effect=TimeoutError), show=AsyncMock()):
+            await main.cb_dep_check(self.cb, {})
+            self.assertTrue(self.cb.answer.await_args.kwargs["show_alert"])
+            self.assertIn("try again", self.cb.answer.await_args.args[0])
+            main.show.assert_not_awaited()
+
+    async def test_expired_callback_sends_private_feedback(self):
+        self.cb.answer.side_effect = self.main.TelegramBadRequest(method=None, message="query is too old")
+        await self.main._payment_alert(self.cb, "Payment pending")
+        self.cb.bot.send_message.assert_awaited_once_with(701, "Payment pending")
+
     async def test_bot_invoice_uses_sender_and_shared_limits(self):
         main = self.main
         url = MINI_APP
