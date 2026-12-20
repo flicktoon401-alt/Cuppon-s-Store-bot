@@ -12,6 +12,7 @@ from cryptopay import CryptoPay, invoice_link
 from aiohttp.test_utils import AioHTTPTestCase
 
 MINI_APP = "https://t.me/CryptoBot/app?startapp=invoice-demo&mode=compact"
+CRYPTOBOT_LOGO = "5361836987642815474"
 BOT_CHAT = "https://t.me/CryptoBot?start=IVdemo"
 
 
@@ -177,6 +178,32 @@ class BotInvoiceTests(unittest.IsolatedAsyncioTestCase):
                 rows = main.show.await_args.args[2].inline_keyboard
                 self.assertEqual([[b.callback_data for b in row] for row in rows[:-1]], [[c] for c in expected])
 
+    def test_cryptobot_logo_is_independent_and_editable(self):
+        main = self.main
+        def button():
+            return main.sb("deposit_menu", "cryptobot", "cryptobot")
+        with patch.dict(main.EMO, {"pay": "111", "crypto": "222"}, clear=True), \
+                patch.dict(main.CE, on=True), patch.dict(main.S.OVR, {}, clear=True):
+            self.assertEqual(button().icon_custom_emoji_id, CRYPTOBOT_LOGO)
+            self.assertEqual(main.sb("deposit_menu", "crypto", "depc").icon_custom_emoji_id, "222")
+            self.assertIn("es:cryptobot", [b.callback_data for row in main.slots_view()[1].inline_keyboard for b in row])
+            main.EMO["cryptobot"] = "333"
+            self.assertEqual(button().icon_custom_emoji_id, "333")
+            main.CE["on"] = False
+            self.assertIsNone(button().icon_custom_emoji_id)
+            self.assertTrue(button().text.startswith("🦋 "))
+
+    async def test_waiting_invoice_keeps_logo_and_link(self):
+        main = self.main
+        self.cb.data = "dc:DPC1"
+        pending = dict(tg_id=701, payment_ref="DPC1", method="cryptobot", amount=Decimal("6.25"),
+                       invoice_url=MINI_APP, expires_at="2099-01-01T00:00:00Z", status="waiting", credited=False)
+        with patch.object(main.db, "get_deposit", AsyncMock(return_value=pending)), \
+                patch.object(main, "show", AsyncMock()), patch.dict(main.CE, on=True):
+            await main.cb_dep_check(self.cb, {"balance": Decimal("0")})
+            button = main.show.await_args.args[2].inline_keyboard[0][0]
+            self.assertEqual((button.url, button.icon_custom_emoji_id), (MINI_APP, CRYPTOBOT_LOGO))
+
     async def test_bot_invoice_uses_sender_and_shared_limits(self):
         main = self.main
         url = MINI_APP
@@ -194,6 +221,7 @@ class BotInvoiceTests(unittest.IsolatedAsyncioTestCase):
             self.gateway.create.assert_awaited_once_with(701, Decimal("6.25"))
             rows = main.answer_in.await_args.args[3].inline_keyboard
             self.assertEqual(rows[0][0].url, url)
+            self.assertEqual(rows[0][0].icon_custom_emoji_id, CRYPTOBOT_LOGO)
             self.assertEqual(rows[1][0].callback_data, "dc:DPC1")
 
     async def test_status_rejects_someone_elses_invoice(self):

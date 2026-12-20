@@ -20,17 +20,17 @@ log = logging.getLogger("theme")
 SLOTS = ["shop", "wallet", "orders", "refer", "support", "back", "home", "success", "warning", "money", "loading", "gift",
          "cancel", "search", "next", "prev", "grid", "list", "pay", "check", "admin", "category", "share", "copy", "bell", "tag",
          "upi", "binance", "crypto", "party", "fire", "bolt", "rocket", "diamond", "lock", "star",
-         "siren", "stop", "group", "globe"]  # v27: appended at the END so the bulk "send emojis in order" mapping of older slots does not shift
+         "siren", "stop", "group", "globe", "cryptobot"]  # v27: appended at the END so the bulk "send emojis in order" mapping of older slots does not shift
 SLOT_LABEL = {s: s.title() for s in SLOTS}
 SLOT_LABEL.update({"back": "Back arrow", "home": "Home icon", "next": "Next page", "prev": "Previous page", "grid": "Grid view",
-                   "list": "Linear view", "pay": "Payment", "upi": "UPI button", "binance": "Binance Pay button", "crypto": "Crypto button", "check": "Refresh / check", "category": "Category / page", "siren": "Siren (stock alert)", "stop": "Stop / mute", "group": "Group / community", "globe": "Language / globe"})  # so they are not confused with the nav buttons
+                   "list": "Linear view", "pay": "Payment", "upi": "UPI button", "binance": "Binance Pay button", "crypto": "Crypto button", "cryptobot": "CryptoBot button", "check": "Refresh / check", "category": "Category / page", "siren": "Siren (stock alert)", "stop": "Stop / mute", "group": "Group / community", "globe": "Language / globe"})  # so they are not confused with the nav buttons
 # plain emoji shown when no animated one is mapped / Telegram rejects it
 GLYPH = {
     "shop": "🛍", "wallet": "👛", "orders": "🧾", "refer": "🎁", "support": "💬", "back": "‹", "home": "🏠",
     "success": "✅", "warning": "⚠️", "money": "💰", "loading": "⏳", "gift": "🎁",
     "cancel": "✖️", "search": "🔍", "next": "›", "prev": "‹", "grid": "▦", "list": "☰", "pay": "💳", "check": "✔️",
     "admin": "⚙️", "category": "▫️", "share": "↗️", "copy": "📋", "bell": "🔔", "tag": "🏷",
-    "upi": "📲", "binance": "🟡", "crypto": "🪙",
+    "upi": "📲", "binance": "🟡", "crypto": "🪙", "cryptobot": "🦋",
     "party": "🎉", "fire": "🔥", "bolt": "⚡", "rocket": "🚀", "diamond": "💎", "lock": "🔒", "star": "⭐",
     "siren": "🚨", "stop": "🚫", "group": "👥", "globe": "🌐",
 }
@@ -66,6 +66,7 @@ SLOT_MATCH = {
     "tag": ["🏷", "💲", "🔖", "💸"],
     "upi": ["📲", "📱", "🏧", "💸"],
     "binance": ["🟡", "🔶", "💛", "🪙", "💎"],
+    "cryptobot": [],  # Do not replace the brand logo with an unrelated butterfly from auto-fill.
     "crypto": ["🪙", "₿", "💎", "🔷", "💠"],
     "party": ["🎉", "🎊", "🥳", "🎆", "🎇", "✨"],
     "fire": ["🔥", "💥", "🌋"],
@@ -118,8 +119,12 @@ def base(e: str) -> str:
     return e.replace("️", "")
 
 
+# Crypto Bot's own custom emoji, as used in https://t.me/CryptoBotEN/360
+DEFAULT_ICONS = {"cryptobot": "5361836987642815474"}
+
+
 def emoji_id(slot: str) -> str | None:
-    return EMO.get(slot) or EMO.get(SLOT_ALIAS.get(slot, ""))
+    return EMO.get(slot) or DEFAULT_ICONS.get(slot) or EMO.get(SLOT_ALIAS.get(slot, ""))
 
 
 def E(slot: str, *, icons: dict[str, str] | None = None) -> str:

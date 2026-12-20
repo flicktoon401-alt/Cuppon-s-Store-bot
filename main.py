@@ -1524,7 +1524,7 @@ async def cb_dep(cb: CallbackQuery, state: FSMContext, dbuser: dict):
     if bp_enabled():
         rows.append([sb("deposit_menu", "binance", "bp", "primary" if not rows else None)])
     if cryptopay and cryptopay.ready:
-        rows.append([sb("deposit_menu", "cryptobot", "cryptobot", "primary" if not rows else None, icon="pay")])
+        rows.append([sb("deposit_menu", "cryptobot", "cryptobot", "primary" if not rows else None)])
     if deposits_enabled():
         rows.append([sb("deposit_menu", "crypto", "depc", "primary" if not rows else None, icon="pay")])
     if not rows:
@@ -1568,7 +1568,7 @@ async def msg_cryptobot_amount(m: Message, state: FSMContext):
                         f"<b>CryptoBot · {esc(invoice['usd'])} USDT</b>\n\n"
                         "Pay this invoice within 30 minutes. Your wallet will update automatically.\n"
                         f"Reference  <code>{ref}</code>",
-                        kb([btn("Pay with CryptoBot", url=invoice["url"], style="success", icon="pay")],
+                        kb([btn("Pay with CryptoBot", url=invoice["url"], style="success", icon="cryptobot")],
                            [btn("Payment status", f"dc:{ref}", icon="check")], nav("wallet")))
 
 
@@ -1688,7 +1688,7 @@ async def cb_dep_check(cb: CallbackQuery, dbuser: dict):
     if d.get("method") == "cryptobot" and d["status"] == "waiting" and not d["credited"]:
         if payment_link(d.get("invoice_url")) and d.get("expires_at") and (
                 datetime.fromisoformat(str(d["expires_at"]).replace("Z", "+00:00")) > datetime.now(timezone.utc)):
-            rows.append([btn("Pay with CryptoBot", url=d["invoice_url"], style="success", icon="pay")])
+            rows.append([btn("Pay with CryptoBot", url=d["invoice_url"], style="success", icon="cryptobot")])
     if d["status"] in ("waiting", "confirming", "partially_paid") and d.get("invoice_url") and d.get("method", "crypto") == "crypto":
         rows.append([btn("Open Secure Checkout", url=d["invoice_url"], style="success", icon="pay")])
     rows.append([btn("I've Paid — Check Payment", f"dc:{d['payment_ref']}", "primary", icon="check")])
